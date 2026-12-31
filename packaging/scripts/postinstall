@@ -1,0 +1,3 @@
+#!/bin/bash
+open "${2%/}/Trackball.app"
+exit 0

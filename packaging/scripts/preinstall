@@ -1,0 +1,14 @@
+#!/bin/bash
+# $2 is the Applications folder being installed into.
+APP="${2%/}/Trackball.app"
+pkill -f "$APP/Contents/MacOS/Trackball"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "$APP/Contents/MacOS/Trackball" >/dev/null || break
+    sleep 0.2
+done
+# The Accessibility permission belongs to one exact build. Clear it when the build changes,
+# so System Settings does not show a stale entry that no longer works.
+OLD="$(codesign -dvvv "$APP" 2>&1 | sed -n 's/^CDHash=//p')"
+NEW="$(cat "$(dirname "$0")/cdhash" 2>/dev/null)"
+[ "$OLD" = "$NEW" ] || tccutil reset Accessibility local.trackball >/dev/null 2>&1
+exit 0
