@@ -1,0 +1,43 @@
+# Publishes a release for the version in packaging/Info.plist, unless it already has one.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [packaging/Info.plist, .github/workflows/release.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test, build and publish
+        run: |
+          set -euo pipefail
+          VERSION="$(plutil -extract CFBundleShortVersionString raw packaging/Info.plist)"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is already released"; exit 0; fi
+          # Build exactly what the tag holds, if the tag was pushed already.
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then git checkout -q "$TAG"; fi
+          COMMIT="$(git rev-parse HEAD)"
+          bash test/run.sh
+          "./Build Installer.command"
+          pkgutil --payload-files Trackball.pkg | grep -q 'MacOS/Trackball$'
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          Makes the MacBook trackpad behave like a trackball: flick and lift, and the pointer keeps rolling, slows down and stops. Touch the trackpad to stop it.
+
+          - Haptic and sound clicks as the ball turns
+          - Settings for speed, roll length, sensitivity, haptics and sound
+          - Control Option Command T turns it off from anywhere
+          - A separate guard process stops it if it freezes or will not stop rolling
+
+          **Install:** download and open `Trackball.pkg`. It is not signed with a paid Apple developer certificate, so macOS blocks it at first. Go to System Settings > Privacy & Security and choose **Open Anyway**. Then allow Trackball under Accessibility.
+
+          Needs a MacBook with Apple silicon and macOS 13 or later. Tested on macOS 27 only.
+          NOTES
+          gh release create "$TAG" Trackball.pkg --target "$COMMIT" --title "Trackball $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
