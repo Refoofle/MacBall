@@ -33,6 +33,7 @@ jobs:
 
           - Haptic and sound clicks as the ball turns
           - Settings for speed, roll length, sensitivity, haptics and sound
+          - Optional button magnet (Settings > Advanced, off by default): a roll that would stop close to a button or link stops on it
           - Control Option Command T turns it off from anywhere
           - A separate guard process stops it if it freezes or will not stop rolling
 
