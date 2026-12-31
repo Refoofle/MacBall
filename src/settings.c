@@ -11,6 +11,7 @@ const set_range SET_RANGE[SET_COUNT] = {
     [SET_HAPTICS]     = {"haptics",     0,   6,   2},     // trackpad strength step, 0 = off
     [SET_VOLUME]      = {"volume",      0.0, 1.0, 0.4},   // 0 = off
     [SET_PITCH]       = {"pitch",       0.0, 1.0, 0.5},
+    [SET_MAGNET]      = {"magnet",      0.0, 1.0, 0.0},   // 0 = off
 };
 
 settings settings_defaults(void) {

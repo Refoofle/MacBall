@@ -9,6 +9,7 @@ static int fails;
 
 int main(void) {
     settings a = settings_defaults(), b = a; char s[128]; line_reader r = {0};
+    OK(a.v[SET_MAGNET] == 0);                                                          // off unless asked for
     a.v[SET_SPEED] = 1.75; a.v[SET_HAPTICS] = 6; a.v[SET_VOLUME] = 0; a.v[SET_SPACING] = 123;
     size_t n = settings_encode(&a, s, sizeof s); OK(n > 0 && n < 100 && s[n - 1] == '\n');
     int lines = 0; for (size_t i = 0; i < n; i++) if (line_feed(&r, s[i])) { lines++; OK(settings_decode(r.text, &b)); }
@@ -16,8 +17,8 @@ int main(void) {
     for (int i = 0; i < SET_COUNT; i++) a.v[i] = i % 2 ? NAN : 1e300;                // nonsense is pulled into range
     OK(settings_encode(&a, s, sizeof s) > 0); s[strlen(s) - 1] = 0; OK(settings_decode(s, &b));
     for (int i = 0; i < SET_COUNT; i++) OK(b.v[i] >= SET_RANGE[i].min && b.v[i] <= SET_RANGE[i].max);
-    settings keep = b; const char *bad[] = {"", "S", "S 1 2", "S 1 2 3 4 5 6 7 8", "S a b c d e f g", "X 1 2 3 4 5 6 7"};
-    for (int i = 0; i < 6; i++) OK(!settings_decode(bad[i], &b)); OK(!memcmp(&keep, &b, sizeof b));
+    settings keep = b; const char *bad[] = {"", "S", "S 1 2", "S 1 2 3 4 5 6 7", "S 1 2 3 4 5 6 7 8 9", "S a b c d e f g h", "X 1 2 3 4 5 6 7 8"};
+    for (int i = 0; i < 7; i++) OK(!settings_decode(bad[i], &b)); OK(!memcmp(&keep, &b, sizeof b));
     OK(settings_encode(&a, s, 10) == 0);
     srand(2); for (long i = 0; i < 3000000; i++) if (line_feed(&r, "S .-0123456789\nF"[rand() % 17]) && settings_decode(r.text, &b))
         for (int k = 0; k < SET_COUNT; k++) OK(b.v[k] >= SET_RANGE[k].min && b.v[k] <= SET_RANGE[k].max);

@@ -10,12 +10,13 @@ static const row ROWS[] = {
     {SET_VOLUME, NULL, "Click volume", "Loudness of the click sound"},
     {SET_PITCH, NULL, "Click pitch", "From a dull knock to a sharp tick"},
     {SET_SPACING, NULL, "Click distance", "How far the ball turns between clicks"},
+    {SET_MAGNET, "Advanced", "Button magnet", "Changes the friction a little so the ball stops on a nearby button or link"},
 };
 enum { ROW_COUNT = sizeof ROWS / sizeof *ROWS };
 
 static NSString *describe(int which, double v) {
     if (which == SET_HAPTICS) return v < 1 ? @"Off" : [NSString stringWithFormat:@"%.0f of 6", v];
-    if (which == SET_VOLUME && v < 0.005) return @"Off";
+    if ((which == SET_VOLUME || which == SET_MAGNET) && v < 0.005) return @"Off";
     if (which == SET_SPACING) return [NSString stringWithFormat:@"%.0f pt", v];
     return [NSString stringWithFormat:@"%.0f%%", v * 100];
 }

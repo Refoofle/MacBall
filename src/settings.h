@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-enum { SET_SPEED, SET_ROLL, SET_SENSITIVITY, SET_SPACING, SET_HAPTICS, SET_VOLUME, SET_PITCH, SET_COUNT };
+enum { SET_SPEED, SET_ROLL, SET_SENSITIVITY, SET_SPACING, SET_HAPTICS, SET_VOLUME, SET_PITCH, SET_MAGNET, SET_COUNT };
 typedef struct { const char *key; double min, max, def; } set_range;
 extern const set_range SET_RANGE[SET_COUNT];
 

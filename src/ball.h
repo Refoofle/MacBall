@@ -14,6 +14,8 @@ typedef struct { double x0, y0, x1, y1; } tb_rect;   // x1/y1 are exclusive
 #define TB_TOLERANCE  1.5      // points of mismatch that mean "someone else moved it"
 #define TB_TICK_GAP   0.016    // seconds; clicks never come faster than this
 #define TB_HIST       32
+#define TB_FOUND_MAX  64
+#define TB_FOUND_AGE  0.5      // seconds; a button seen longer ago than this may have moved
 
 typedef struct { double t; tb_vec p; } tb_sample;
 
@@ -27,6 +29,9 @@ typedef struct {
     tb_vec sent[TB_HIST];    int sent_n;    // ring of positions we asked for
     tb_vec pos, vel, last_post;
     double t0, t_last;
+    tb_vec end; double span;            // where the flick was headed at lift-off, and how far that was
+    bool aimed; tb_vec target;          // button magnet: where to come to rest
+    unsigned rolls;                     // counts launches, so a late search can be told apart
     tb_vec tick_at; double tick_path, tick_t; bool tick_ready;
 } tb_ball;
 
@@ -41,6 +46,21 @@ bool tb_touch(tb_ball *b, double t, int contacts, tb_vec cursor, bool button, bo
 // One roll step. Returns true when the pointer should move to *out.
 bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
              const tb_rect *screens, int n, tb_vec *out);
+
+// Button magnet. tb_landing says where the ball will stop by itself. tb_aim picks the
+// button nearest to where the flick was headed and makes the ball settle on it, mostly by
+// changing the friction. Buttons further off than tb_reach are left alone; that is fixed at
+// lift-off, so a late answer does not shrink it. pull is 0-1; 0 does nothing.
+// tb_foresee gives the same spot and reach while the finger still moves, as if it lifted now.
+bool tb_landing(const tb_ball *b, tb_vec *out);
+double tb_reach(const tb_ball *b, double pull);
+bool tb_aim(tb_ball *b, const tb_rect *buttons, int n, double pull);
+bool tb_foresee(const tb_ball *b, double t, tb_vec cursor, double pull, tb_vec *end, double *reach);
+
+// Buttons seen during this touch and the roll after it.
+typedef struct { tb_rect r[TB_FOUND_MAX]; double t[TB_FOUND_MAX]; int n; } tb_found;
+void tb_found_add(tb_found *f, double t, const tb_rect *r, int n);
+int tb_found_fresh(const tb_found *f, double t, tb_rect *out);     // out holds TB_FOUND_MAX
 
 // Call with every pointer position while the ball turns under a finger or rolls.
 // Returns true each time it has turned far enough for the next click.

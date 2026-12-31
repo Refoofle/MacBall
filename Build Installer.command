@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds Trackball.pkg from the source and opens it. Needed once, and after source changes.
+# With --app: only builds build/Trackball.app, for trying a change. No installer.
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 exec > >(tee build.log) 2>&1
@@ -26,6 +27,14 @@ cat packaging/Info.plist > "$C/Info.plist"
 cat packaging/Trackball.icns > "$C/Resources/Trackball.icns"
 codesign --force --sign - "$T/root/Trackball.app" 2>/dev/null
 codesign --verify --strict "$T/root/Trackball.app"
+
+if [ "${1:-}" = --app ]; then
+    rm -rf build/Trackball.app
+    mkdir -p build
+    mv "$T/root/Trackball.app" build/Trackball.app
+    echo "Done: build/Trackball.app"
+    exit 0
+fi
 
 echo "Making the installer..."
 mkdir "$T/scripts"

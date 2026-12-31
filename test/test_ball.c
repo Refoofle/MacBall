@@ -56,6 +56,47 @@ int main(void) {
       k = 0; for (int i = 0; i < 125; i++) { k += tb_tick(&b, t, c, 10); t += .008; c.x += 90; } OK(k > 30 && k <= 63);
       tb_touch(&b, t, 1, (tb_vec){900, 900}, false, true); OK(!tb_tick(&b, t + 1, (tb_vec){900, 900}, 10)); }
 
+    // Button magnet: buttons all around the natural stopping place, searches answered late.
+    int near = 0, hit = 0; double worst = 0;
+    for (int late = 0; late <= 150; late += 50) for (int v = 500; v <= 2500; v += 500)
+        for (int dx = -80; dx <= 80; dx += 20) for (int dy = -80; dy <= 80; dy += 20) {
+            NEW(100, 500); tb_tune(&b, 1, .5, .5); flick(&b, &t, &c, v, 0, 1, false, true);
+            for (double end = t + late / 1e3; t < end && b.rolling;) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; }
+            tb_vec stop; if (!tb_landing(&b, &stop)) continue;
+            tb_rect r = {stop.x + dx - 15, stop.y + dy - 10, stop.x + dx + 15, stop.y + dy + 10};
+            if (r.x1 > 1490) continue;
+            bool close = tb_aim(&b, &r, 1, 1); double s0 = t;
+            roll(&b, &t, &c, ONE, 1); worst = fmax(worst, t - s0);
+            if (close) { near++; hit += c.x >= r.x0 && c.x < r.x1 && c.y >= r.y0 && c.y < r.y1; }
+            else OK(hypot(c.x - stop.x, c.y - stop.y) < 5);                                // out of reach: untouched
+        }
+    printf("button magnet: %d of %d reachable buttons hit, longest roll %.2f s\n", hit, near, worst);
+    OK(near > 200 && hit == near && worst < TB_MAX_ROLL);
+    { tb_rect r[] = {{0, 0, 30, 20}, {NAN, 0, 1, 1}, {5, 5, 5, 5}}; NEW(100, 500); OK(!tb_aim(&b, r, 3, 1));      // not rolling
+      flick(&b, &t, &c, 1500, 0, 1, false, true); tb_vec s; OK(tb_landing(&b, &s));
+      tb_rect on = {s.x - 15, s.y - 10, s.x + 15, s.y + 10}; OK(!tb_aim(&b, &on, 1, 0) && !b.aimed); OK(!tb_aim(&b, &on, 1, NAN));   // off
+      OK(tb_aim(&b, &on, 1, 1)); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling && !b.aimed); }                  // finger still wins
+
+    // The reach is fixed at lift-off, the same as foreseen just before it, and a late answer still lands.
+    for (int k = 0; k < 2; k++) for (int v = 800; v <= 2400; v += 400) {
+        NEW(100, 500); tb_tune(&b, 1, k / 2.0, 1); tb_vec e; double early;
+        for (int i = 0; i < 12; i++) { tb_touch(&b, t, 1, c, false, true); t += .008; c.x += v * .008; }
+        OK(tb_foresee(&b, t, c, 1, &e, &early)); OK(!tb_foresee(&b, t, c, 0, &e, &early));
+        OK(tb_foresee(&b, t, c, 1, &e, &early)); OK(tb_touch(&b, t, 0, c, false, true));
+        OK(fabs(tb_reach(&b, 1) - early) < .01 && hypot(b.end.x - e.x, b.end.y - e.y) < .01);
+        for (int i = 0; i < 15; i++) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; }
+        OK(b.rolling && fabs(tb_reach(&b, 1) - early) < .01);
+        tb_rect r = {e.x + early * .6 - 1, 490, e.x + early * .6 + 40, 510};
+        if (tb_aim(&b, &r, 1, 1)) { roll(&b, &t, &c, ONE, 1); OK(c.x >= r.x0 && c.x < r.x1); }
+        else printf("too late for a button %.0f pt past the end (roll %d, %d pt/s)\n", early * .6, k, v);
+    }
+    { NEW(100, 500); tb_vec e; double reach; tb_touch(&b, t, 1, c, false, true); OK(!tb_foresee(&b, t, c, 1, &e, &reach));   // still
+      for (int i = 0; i < 12; i++) { tb_touch(&b, t, 2, c, false, true); t += .008; c.x += 12; } OK(!tb_foresee(&b, t, c, 1, &e, &reach)); }  // scroll
+    { static tb_found f; tb_rect out[TB_FOUND_MAX], r = {0, 0, 9, 9};
+      tb_found_add(&f, 1, &r, 1); tb_found_add(&f, 1.4, &r, 1); OK(f.n == 1 && tb_found_fresh(&f, 1.8, out) == 1 && tb_found_fresh(&f, 2, out) == 0);
+      for (int i = 0; i < 200; i++) { r.x0 = -i - 1; tb_found_add(&f, 3 + i / 1e3, &r, 1); }
+      OK(f.n == TB_FOUND_MAX && tb_found_fresh(&f, 3.2, out) == TB_FOUND_MAX); }
+
 #define ROLLING() NEW(100, 500); flick(&b, &t, &c, 1500, 0, 1, false, true); \
     for (int i = 0; i < 12; i++) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; } OK(b.rolling)
     ROLLING(); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling);       // catch the ball
@@ -94,6 +135,7 @@ int main(void) {
             OK(!b.rolling);
         } else {
             if (b.touching) tb_touch(&b, t, 0, r, btn, ok);
+            if (rand() % 20 == 0) { tb_rect r[2]; for (int k = 0; k < 2; k++) { double x = rand() % 3600 - 100, y = rand() % 1300 - 250; r[k] = (tb_rect){x, y, rand() % 50 ? x + rand() % 80 : NAN, y + rand() % 40}; } tb_aim(&b, r, 2, rand() % 4 / 2.0); }
             bool was = b.rolling;
             bool post = tb_step(&b, t, r, btn, ok, TWO, 2, &p);
             if (post) {

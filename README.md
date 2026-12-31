@@ -14,6 +14,8 @@ Needs a MacBook with Apple silicon and macOS 13 or later. Tested on macOS 27 onl
 
 Double-click **Build Installer.command**. It needs Apple's command line tools, builds `Trackball.pkg` and opens it.
 
+To try a change without an installer, run `bash "Build Installer.command" --app`. It makes `build/Trackball.app`. Quit the installed Trackball before opening it.
+
 ## Turn it off
 
 Press **⌃⌥⌘T** (Control Option Command T). Press it again to turn it back on.
@@ -29,6 +31,8 @@ Choose **Settings…** from the menu bar circle, or open the app again. Changes 
 
 Flick speed changes only the roll. While your finger is on the trackpad, the pointer follows the tracking speed in System Settings.
 
+- **Advanced:** off by default. **Button magnet** changes the friction a little so a roll that would stop close to a button or link stops on it instead. A higher setting reaches further, up to 90 points. It only works in apps that tell macOS where their buttons are, and reads their position and type, never their text.
+
 ## Why it cannot hold your mouse
 
 - It only adds movement while no finger is on the trackpad. It never blocks, captures or changes trackpad or mouse input, never hides the pointer and never clicks.
@@ -36,7 +40,7 @@ Flick speed changes only the roll. While your finger is on the trackpad, the poi
 - That process also shuts the mover down if it goes silent for 1 second or rolls for 6 seconds non-stop. It stays off until you turn it on.
 - If the shortcut is taken by another app, Trackball refuses to start.
 - If the menu bar process dies or hangs, rolling stops within about a second.
-- Haptics and sound run separately, so if one of them hangs you lose clicks, not the pointer.
+- Haptics, sound and the button search run separately, so if one of them hangs you lose that feature, not the pointer.
 - A roll ends on a touch, a click or movement from another mouse, and after 4 seconds at most.
 - It does not start at login, so a restart always gives you a plain trackpad.
 
@@ -55,6 +59,7 @@ Quit it from the menu, then delete `~/Applications/Trackball.app` and its entry 
 - `src/ball.c`: the physics and click timing.
 - `src/guard.c`: starts, watches and kills the mover.
 - `src/mover.m`: reads the trackpad and moves the pointer.
+- `src/buttons.m`: finds buttons near where a roll will stop, from while the finger still moves.
 - `src/effects.m`, `src/click.c`: haptics and sound.
 - `src/settings.c`: ranges and defaults of every setting.
 - `src/main.m`, `src/window.m`: menu bar, shortcut and settings window.

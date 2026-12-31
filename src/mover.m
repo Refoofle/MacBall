@@ -8,6 +8,7 @@
 #import <signal.h>
 #import <sys/stat.h>
 #import "ball.h"
+#import "buttons.h"
 #import "effects.h"
 #import "guard.h"
 #import "mover.h"
@@ -24,6 +25,10 @@ _Static_assert(sizeof(mt_touch) == 96, "touch record size");
 _Static_assert(offsetof(mt_touch, state) == 20, "touch state offset");
 _Static_assert(offsetof(mt_touch, x) == 32, "touch position offset");
 
+#define EARLY_GAP    0.04   // seconds between searches while the finger moves
+#define EARLY_REACH  10.0   // points; a shorter reach is not worth asking for
+#define EARLY_MARGIN 24.0   // points more, because the flick is still changing
+
 typedef void *mt_device;
 typedef int (*mt_callback)(mt_device, mt_touch *, int, double, int);
 
@@ -31,6 +36,9 @@ static dispatch_queue_t queue;            // everything below runs only here
 static dispatch_source_t roller;
 static CGEventSourceRef source;
 static tb_ball ball;
+static tb_found seen;                     // buttons found during this touch
+static unsigned gesture;                  // counts touches
+static double last_seek;
 static tb_rect screens[16];
 static uint32_t screen_count;
 static double last_ping, last_preview;
@@ -80,6 +88,37 @@ static void turned(double t, tb_vec at) {
     if (tb_tick(&ball, t, at, set.v[SET_SPACING])) play(false);
 }
 
+static void aim(void) {
+    tb_rect fresh[TB_FOUND_MAX];
+    tb_aim(&ball, fresh, tb_found_fresh(&seen, guard_now(), fresh), set.v[SET_MAGNET]);
+}
+
+static void seek(tb_vec near, double reach, bool final) {
+    unsigned asked = gesture;
+    buttons_find(near, reach, final, queue, ^(const tb_rect *found, int n) {
+        if (asked != gesture) return;                       // for an earlier touch
+        tb_found_add(&seen, guard_now(), found, n);
+        if (ball.rolling) aim();
+    });
+}
+
+// While the finger moves: looks where the ball would stop if it lifted now, so the buttons
+// are usually known before the roll starts. Slow pointing foresees no roll and asks nothing.
+static void seek_early(double t, tb_vec at) {
+    tb_vec end; double reach;
+    if (t - last_seek < EARLY_GAP || !tb_foresee(&ball, t, at, set.v[SET_MAGNET], &end, &reach) || reach < EARLY_REACH) return;
+    last_seek = t;
+    seek(end, reach + EARLY_MARGIN, false);
+}
+
+// At lift-off: aims at what is known already, then checks the exact spot once more.
+static void seek_final(void) {
+    double reach = tb_reach(&ball, set.v[SET_MAGNET]);
+    if (reach < 4) return;
+    aim();
+    seek(ball.end, reach, true);
+}
+
 static void roll_step(void) {
     double t = guard_now();
     tb_vec from = ball.last_post, to;
@@ -104,11 +143,13 @@ static void on_frame(double t, int contacts, bool sane) {
     }
     if (contacts) bad_frames = 0;
     bool was_rolling = ball.rolling;
+    if (contacts && !ball.touching) { gesture++; seen.n = 0; }
     tb_vec at = cursor();
     if (tb_touch(&ball, t, contacts, at, button_down(), allowed(t))) {
         load_screens();
         roller_run(true);
-    }
+        seek_final();
+    } else if (contacts) seek_early(t, at);
     if (contacts && was_rolling) play(true);        // catching the spinning ball
     if (contacts) turned(t, at);
 }
@@ -173,6 +214,7 @@ int mover_main(void) {
     tb_init(&ball);
     set = settings_defaults();
     effects_init();
+    buttons_init();
     queue = dispatch_queue_create("trackball.mover",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
 
