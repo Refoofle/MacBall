@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths: [packaging/Info.plist, .github/workflows/release.yml]
+  workflow_dispatch:        # run by hand, for when GitHub had no Mac free
 permissions:
   contents: write
 jobs:
