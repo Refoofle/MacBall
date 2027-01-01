@@ -34,6 +34,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *_apps;    // what single apps change
     NSString *_front;                          // the app in front, other than this one
     BOOL _selfInFront;
+    BOOL _knocked;                             // the wrecking ball has moved windows
     int _motion;                               // what the mover last said about the motion sensor
     Glow *_glow;
     Show *_show;
@@ -112,8 +113,10 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 - (void)restSensor { if ([self usesSensor]) imu_rest(); }
 
 - (BOOL)usesSensor {
-    if (_settings.v[SET_GRAVITY] == GRAVITY_TILT || _settings.v[SET_NUDGE] > 0) return YES;
-    for (NSString *app in _apps) if ([self setting:SET_GRAVITY app:app] == GRAVITY_TILT || [self setting:SET_NUDGE app:app] > 0) return YES;
+    if (_settings.v[SET_GRAVITY] == GRAVITY_TILT || _settings.v[SET_NUDGE] > 0 || _settings.v[SET_SLAP] > 0 || _settings.v[SET_SHAKE] > 0) return YES;
+    for (NSString *app in _apps)
+        if ([self setting:SET_GRAVITY app:app] == GRAVITY_TILT || [self setting:SET_NUDGE app:app] > 0 ||
+            [self setting:SET_SLAP app:app] > 0 || [self setting:SET_SHAKE app:app] > 0) return YES;
     return NO;
 }
 
@@ -146,6 +149,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 
 - (void)startMover {
     if (_wanted && !_paused && _guard.pid <= 0 && AXIsProcessTrusted() && guard_start(&_guard, _path, "--mover")) {
+        _knocked = NO;
         guard_send(&_guard, ".\n");
         [self sendSettings];
         [self sendFront];
@@ -217,6 +221,9 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
         case 'h': if (n == 5) [_show hitAt:a away:b speed:v[4]]; break;
         case 'b': if (n == 2) [_show bandFrom:a]; else [_show bandOff]; break;
         case 'w': if (n == 4) [_show warpFrom:a to:b]; break;
+        case 's': if (n == 2) [_show rippleAt:a]; break;
+        case 'x': [_show scatter]; break;
+        case 'u': _knocked = YES; break;
         case 'm': if (n == 1) [_window showMotion:(int)v[0]]; _motion = n == 1 ? (int)v[0] : 0; break;
     }
 }
@@ -330,6 +337,8 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 
 - (void)settingsWindowChanged { [self sendSettings]; }
 
+// The mover remembers the old places, so this only works while the same one runs.
+- (void)putWindowsBack { if (guard_send(&_guard, "B\n")) _knocked = NO; }
 - (void)setLevel { guard_send(&_guard, "L\n"); }
 - (void)setUpMotion { guard_send(&_guard, "U\n"); }
 
@@ -362,6 +371,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     [menu removeAllItems];
     [self add:[self stateText] action:NULL to:menu];
     [self add:[NSString stringWithFormat:@"%@    %@", _wanted ? @"Turn Off" : @"Turn On", kShortcut] action:@selector(toggle) to:menu];
+    if (_knocked && _guard.pid > 0) [self add:@"Put Windows Back" action:@selector(putWindowsBack) to:menu];
     [menu addItem:NSMenuItem.separatorItem];
     [self add:@"Settings…" action:@selector(openSettings) to:menu];
     if (_front) [self add:[NSString stringWithFormat:@"Settings for %@…", app_name(_front)] action:@selector(openFrontSettings) to:menu];

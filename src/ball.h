@@ -29,6 +29,12 @@ typedef enum { TB_STANDARD, TB_BOWLING, TB_PINGPONG, TB_ICE, TB_KINDS } tb_kind;
 
 typedef enum { TB_NO_HOLE, TB_TOP_LEFT, TB_TOP_RIGHT, TB_BOTTOM_LEFT, TB_BOTTOM_RIGHT, TB_CORNERS } tb_corner;
 
+// What the ball rolls over: ice where the desktop shows, sand on windows, and the Dock, which is
+// rubber. Windows are listed front to back.
+#define TB_WINDOWS    48
+#define TB_HARD       1500.0   // points/second; a hit this hard moves a window
+typedef struct { tb_rect window[TB_WINDOWS]; int n; tb_rect dock; } tb_ground;
+
 typedef struct { double t; tb_vec p; } tb_sample;
 
 typedef struct {
@@ -54,6 +60,10 @@ typedef struct {
     bool drifts;                        // gravity has worked on this roll, so it may last longer
     int hole;                           // a tb_corner that swallows the ball and spits it out opposite
     int spiral;                         // times around the target before landing on it
+    const tb_ground *ground;            // where the windows are; NULL when nothing needs it
+    bool surfaces;                      // ice, sand and rubber
+    bool wrecks;                        // hard hits on windows count
+    unsigned strikes; int struck; tb_vec struck_dir; double struck_speed;    // the last such hit
     bool holed; unsigned warps; tb_vec warp_from;    // been through the hole this roll; how often ever
     bool spinning; double spin_t, spin_r, spin_a, spin_way;
     tb_vec hit_at, hit_dir; double hit_speed;        // the last edge: where, which way is off it, how hard
@@ -90,6 +100,8 @@ bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
 // lift-off, so a late answer does not shrink it. pull is 0-1; 0 does nothing.
 // Of several in reach, one that is clicked often wins from one that is a little nearer.
 // tb_foresee gives the ball as it would roll if the finger lifted now. False if it would not.
+int tb_window_at(const tb_ground *g, tb_vec p);     // the front window there, or -1 for the desktop
+
 bool tb_landing(const tb_ball *b, tb_vec *out);
 double tb_reach(const tb_ball *b, double pull);
 bool tb_aim(tb_ball *b, const tb_button *buttons, int n, double pull);

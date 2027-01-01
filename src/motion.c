@@ -63,7 +63,49 @@ static void set_up(motion *m, const double r[3]) {
     m->step = MOTION_READY;
 }
 
-static void find_nudge(motion *m, double dt, double sensitivity) {
+static void find_slap(motion *m, const double r[3], double sensitivity) {
+    double a[3];
+    for (int i = 0; i < 3; i++) a[i] = r[i] - m->slow[i];
+    double hard = sqrt(dot(a, a)), least = 0.35 * pow(0.12, sensitivity);
+    if (!m->in_hit) {
+        if (!(sensitivity > 0) || m->t < m->calm_until || m->swings >= 2 || hard < least) return;
+        m->in_hit = true;
+        m->hit_t = m->t;
+        m->hit_peak = hard;
+        return;
+    }
+    m->hit_peak = fmax(m->hit_peak, hard);
+    bool over = hard < 0.4 * m->hit_peak;
+    if (!over && m->t - m->hit_t < 0.045) return;
+    m->in_hit = false;
+    m->calm_until = m->t + 0.3;
+    if (!over) return;                                                         // it goes on: a push or a tilt
+    m->slapped = true;
+    m->in_nudge = false;
+    m->rest_until = fmax(m->rest_until, m->t + 0.3);
+}
+
+static void find_shake(motion *m, double sensitivity) {
+    double a[3];
+    for (int i = 0; i < 3; i++) a[i] = m->quick[i] - m->slow[i];
+    double hard = sqrt(dot(a, a)), least = 0.3 * pow(0.35, sensitivity);
+    if (m->t - m->strong_t > 0.35) m->swings = 0;
+    if (!(sensitivity > 0) || m->t < m->shake_rest || hard < least) return;
+    m->strong_t = m->t;
+    bool back = dot(a, m->swing) < -0.5 * hard;
+    if (m->swings && !back) return;
+    if (m->swings && m->t - m->swing_t < 0.03) { m->swings = 0; return; }      // that fast is ringing, not a hand
+    for (int i = 0; i < 3; i++) m->swing[i] = a[i] / hard;
+    m->swing_t = m->t;
+    if (++m->swings >= 3) m->has_nudge = m->in_nudge = false;
+    if (m->swings < 5) return;
+    m->shaken = true;
+    m->swings = 0;
+    m->shake_rest = m->t + 2;
+    m->rest_until = m->calm_until = m->t + 1;
+}
+
+static void find_nudge(motion *m, double dt, double sensitivity, bool wait) {
     double a[3];
     for (int i = 0; i < 3; i++) a[i] = m->quick[i] - m->slow[i];
     tb_vec p = {dot(a, m->pose.right), dot(a, m->pose.down)};
@@ -88,20 +130,23 @@ static void find_nudge(motion *m, double dt, double sensitivity) {
     if (took < 0.02 || took >= 0.25) return;                                   // a knock or key press; or it was tipped, not pushed
     double s = so_far * PUSH;
     if (!(s > 0)) return;
+    m->calm_until = m->t + 0.35;                                               // the stop can be as sharp as a slap
     double keep = fmin(fmax(s, 500), 4000) / s * PUSH;
     m->nudge = (tb_vec){-m->sum.x * keep, -m->sum.y * keep};                   // pushed right reads like tipped left
     m->has_nudge = true;
+    m->nudge_due = m->t + (wait ? 0.2 : 0);                                    // first see whether it becomes a shake
 }
 
-void motion_sample(motion *m, double t, const double r[3], double sensitivity) {
+void motion_sample(motion *m, double t, const double r[3], motion_wants wants) {
     for (int i = 0; i < 3; i++) if (!isfinite(r[i]) || fabs(r[i]) > 64) return;
     double dt = t - m->t;
     if (!m->started || !(dt >= 0 && dt < 0.5)) {
         for (int i = 0; i < 3; i++) m->smooth[i] = m->slow[i] = m->quick[i] = r[i];
         m->t = t;
         m->started = true;
-        m->in_nudge = false;
-        m->rest_until = t + 0.5;
+        m->in_nudge = m->in_hit = false;
+        m->swings = 0;
+        m->rest_until = m->calm_until = m->shake_rest = t + 0.5;
         return;
     }
     m->t = t;
@@ -111,8 +156,14 @@ void motion_sample(motion *m, double t, const double r[3], double sensitivity) {
         if (!m->in_nudge) m->slow[i] += kl * (r[i] - m->slow[i]);
         m->quick[i] += kq * (r[i] - m->quick[i]);
     }
-    if (m->step != MOTION_READY) { set_up(m, r); m->rest_until = t + 1; }
-    else find_nudge(m, dt, sensitivity);
+    if (m->step != MOTION_READY) {
+        set_up(m, r);
+        m->rest_until = m->calm_until = m->shake_rest = t + 1;
+        return;
+    }
+    find_shake(m, wants.shake);
+    find_slap(m, r, wants.slap);
+    find_nudge(m, dt, wants.nudge, wants.shake > 0);
 }
 
 tb_vec motion_tilt(const motion *m) {
@@ -125,8 +176,11 @@ tb_vec motion_tilt(const motion *m) {
     return (tb_vec){tip.x * k, tip.y * k};
 }
 
+bool motion_slap(motion *m) { bool was = m->slapped; m->slapped = false; return was; }
+bool motion_shake(motion *m) { bool was = m->shaken; m->shaken = false; return was; }
+
 bool motion_nudge(motion *m, tb_vec *speed) {
-    if (!m->has_nudge) return false;
+    if (!m->has_nudge || m->t < m->nudge_due) return false;
     m->has_nudge = false;
     *speed = m->nudge;
     return true;

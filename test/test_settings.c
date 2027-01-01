@@ -18,7 +18,7 @@ int main(void) {
     for (int i = 0; i < SET_COUNT; i++) a.v[i] = i % 2 ? NAN : 1e300;                // nonsense is pulled into range
     OK(settings_encode(&a, s, sizeof s) > 0); s[strlen(s) - 1] = 0; OK(settings_decode(s, &b));
     for (int i = 0; i < SET_COUNT; i++) OK(b.v[i] >= SET_RANGE[i].min && b.v[i] <= SET_RANGE[i].max);
-    settings keep = b; const char *bad[] = {"", "S", "S 1 2", "S 1 2 3 4 5 6 7", "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25", "S a b c d e f g h", "X 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24"};
+    settings keep = b; const char *bad[] = {"", "S", "S 1 2", "S 1 2 3 4 5 6 7", "S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29", "S a b c d e f g h", "X 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28"};
     for (int i = 0; i < 7; i++) OK(!settings_decode(bad[i], &b)); OK(!memcmp(&keep, &b, sizeof b));
     OK(settings_encode(&a, s, 10) == 0);
     srand(2); for (long i = 0; i < 3000000; i++) if (line_feed(&r, "S .-0123456789\nF"[rand() % 17]) && settings_decode(r.text, &b))

@@ -28,6 +28,10 @@ const set_range SET_RANGE[SET_COUNT] = {
     [SET_GRAVITY]     = {"gravity",     0,   2,   0},     // GRAVITY_...
     [SET_PULL]        = {"pull",        0.0, 1.0, 0.4},   // how strong gravity is
     [SET_NUDGE]       = {"nudge",       0.0, 1.0, 0.0},   // flick the laptop; how gently, 0 = off
+    [SET_SURFACES]    = {"surfaces",    0,   1,   0},     // ice, sand and a rubber Dock
+    [SET_WRECK]       = {"wreck",       0,   1,   0},     // hard hits move windows
+    [SET_SLAP]        = {"slap",        0.0, 1.0, 0.0},   // stops the ball; how gently, 0 = off
+    [SET_SHAKE]       = {"shake",       0,   1,   0},     // bursts into little balls
 };
 
 settings settings_defaults(void) {
@@ -37,7 +41,8 @@ settings settings_defaults(void) {
 }
 
 bool settings_whole(int i) {
-    return (i >= SET_ACTIVE && i <= SET_GRAVITY) || i == SET_HAPTICS || i == SET_CATCH || i == SET_BALL || i == SET_GLOW || i == SET_LEARN;
+    return (i >= SET_ACTIVE && i <= SET_GRAVITY) || i == SET_HAPTICS || i == SET_CATCH || i == SET_BALL || i == SET_GLOW || i == SET_LEARN ||
+           i == SET_SURFACES || i == SET_WRECK || i == SET_SHAKE;
 }
 
 double settings_clamp(int i, double x) {

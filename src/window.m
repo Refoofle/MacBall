@@ -34,15 +34,19 @@ static const row ROWS[] = {
     {SET_BAND, 3, SWITCH, "Rubber band", "Hold Control and Option, pull back and lift your finger to launch the ball"},
     {SET_TRAIL, 3, SWITCH, "Comet trail", "The ball leaves a glowing tail, longer and brighter with speed"},
     {SET_IMPACT, 3, SWITCH, "Impact effects", "Sparks, a ripple and a thud when the ball hits an edge"},
+    {SET_SURFACES, 3, SWITCH, "Surfaces", "The desktop is ice, windows are sand, and the ball bounces off the Dock like rubber"},
+    {SET_WRECK, 3, SWITCH, "Wrecking ball", "A hard hit on the edge of a window pushes it a little. The menu bar menu can put windows back"},
     {SET_GRAVITY, 4, CHOICE, "Gravity", "Pulls the ball whenever no finger is on the trackpad", GRAVITIES},
     {SET_PULL, 4, SLIDER, "Gravity strength", "How hard gravity pulls"},
     {SET_NUDGE, 4, SLIDER, "Laptop flick", "Give the laptop a short push sideways to launch the ball that way. Higher needs less force"},
+    {SET_SLAP, 4, SLIDER, "Slap to stop", "Tap the body of the laptop to freeze the rolling ball. Higher needs a softer tap"},
+    {SET_SHAKE, 4, SWITCH, "Shake to scatter", "Shake the laptop and the pointer bursts into little balls that come back together"},
 };
 enum { ROW_COUNT = sizeof ROWS / sizeof *ROWS };
 
 static NSString *describe(int which, double v) {
     if (which == SET_HAPTICS || which == SET_CATCH) return v < 1 ? @"Off" : [NSString stringWithFormat:@"%.0f of 6", v];
-    if ((which == SET_VOLUME || which == SET_MAGNET || which == SET_BOUNCE || which == SET_NEXT || which == SET_NUDGE) && v < 0.005) return @"Off";
+    if ((which == SET_VOLUME || which == SET_MAGNET || which == SET_BOUNCE || which == SET_NEXT || which == SET_NUDGE || which == SET_SLAP) && v < 0.005) return @"Off";
     if (which == SET_SPIRAL) return v < 1 ? @"Off" : [NSString stringWithFormat:@"%.0f×", v];
     if (which == SET_SPACING) return [NSString stringWithFormat:@"%.0f pt", v];
     return [NSString stringWithFormat:@"%.0f%%", v * 100];
@@ -282,7 +286,8 @@ static NSStackView *column(void) {
 }
 
 - (void)refreshMotion {
-    _level.enabled = _setup.enabled = [_owner setting:SET_GRAVITY app:_app] == GRAVITY_TILT || [_owner setting:SET_NUDGE app:_app] > 0;
+    _level.enabled = _setup.enabled = [_owner setting:SET_GRAVITY app:_app] == GRAVITY_TILT || [_owner setting:SET_NUDGE app:_app] > 0 ||
+                                      [_owner setting:SET_SLAP app:_app] > 0 || [_owner setting:SET_SHAKE app:_app] > 0;
 }
 
 - (void)tab:(id)sender {
@@ -320,12 +325,12 @@ static NSStackView *column(void) {
 - (void)permission:(id)sender { (void)sender; [_owner openPermission]; }
 - (void)showMotion:(int)step {
     static NSString *const SAY[] = {
-        [MOTION_READY] = @"Tilt gravity and laptop flick use the MacBook’s motion sensor. If the ball rolls the wrong way, set up the directions once.",
+        [MOTION_READY] = @"All but gravity down the screen use the MacBook’s motion sensor. If the ball rolls the wrong way, set up the directions once.",
         [MOTION_LIFT_RIGHT] = @"Step 1 of 3: lift the right edge about 3 cm and hold it there.",
         [MOTION_LOWER] = @"Step 2 of 3: put it down flat again.",
         [MOTION_LIFT_BACK] = @"Step 3 of 3: lift the back edge, by the hinge, and hold it there.",
     };
-    _motion.stringValue = step < 0 ? @"The motion sensor does not answer. Tilt gravity pulls down the screen instead, and laptop flick does nothing."
+    _motion.stringValue = step < 0 ? @"The motion sensor does not answer. Tilt gravity pulls down the screen instead, and flick, slap and shake do nothing."
                                    : SAY[step <= MOTION_LIFT_BACK ? step : 0];
     _motion.textColor = step > 0 ? NSColor.labelColor : NSColor.secondaryLabelColor;
     if (_window) [self fit];

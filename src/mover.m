@@ -9,13 +9,13 @@
 #import <sys/stat.h>
 #import "ball.h"
 #import "buttons.h"
-#import "cage.h"
 #import "effects.h"
 #import "guard.h"
 #import "imu.h"
 #import "motion.h"
 #import "mover.h"
 #import "settings.h"
+#import "windows.h"
 
 // Apple's private touch record. Only `state` and the position are used.
 typedef struct {
@@ -53,7 +53,9 @@ static uint32_t clicks;                   // left clicks macOS has counted
 static bool learning;
 static unsigned seen_warps;
 static pid_t front_app;
-static tb_rect window;                    // the active one; empty when unknown
+static window_map map = {.active = -1};    // where the windows are
+static bool caged;                        // this roll
+static unsigned seen_strikes;
 static double soft_bounce;                // as set, without a cage
 static motion moves;                      // the laptop's own
 static bool sensing;                      // the motion sensor is wanted
@@ -181,6 +183,7 @@ static void seek_final(void) {
 }
 
 static void set_pull(double t);
+static void knock(int which, tb_vec dir, double speed);
 static void save_pose(void);
 
 static bool falls(void) { return hypot(ball.pull.x, ball.pull.y) >= TB_HOLD; }
@@ -216,7 +219,13 @@ static void roll_step(void) {
             say("[h %ld %ld %ld %ld %ld]", lround(ball.hit_at.x), lround(ball.hit_at.y), lround(ball.hit_dir.x), lround(ball.hit_dir.y), lround(ball.hit_speed));
             effects_play((int)set.v[SET_HAPTICS], set.v[SET_VOLUME] * fmin(1, 0.4 + ball.hit_speed / 2500), 0, true);      // a thud
         } else if (ball.bounce > 0) play(true);
+        if (caged && set.v[SET_WRECK] > 0 && ball.hit_speed >= TB_HARD) knock(map.active, (tb_vec){-ball.hit_dir.x, -ball.hit_dir.y}, ball.hit_speed);
         if (ball.rolling && !falls()) seek_final();
+    }
+    if (ball.strikes != seen_strikes) {
+        seen_strikes = ball.strikes;
+        if (set.v[SET_IMPACT] > 0) say("[h %ld %ld %ld %ld %ld]", lround(ball.pos.x), lround(ball.pos.y), lround(-ball.struck_dir.x), lround(-ball.struck_dir.y), lround(ball.struck_speed));
+        knock(ball.struck, ball.struck_dir, ball.struck_speed);
     }
     if (!ball.rolling) {
         roller_run(false);
@@ -238,18 +247,33 @@ static void begin_roll(void) {
     if (!falls()) seek_final();
 }
 
-static void look_at_window(void) {
-    if (set.v[SET_CAGE] > 0 && front_app > 0) cage_find(front_app, queue, ^(tb_rect w) { window = w; });
+static bool wants_map(void) { return set.v[SET_ACTIVE] > 0 && (set.v[SET_CAGE] > 0 || set.v[SET_SURFACES] > 0 || set.v[SET_WRECK] > 0); }
+
+static void look_at_windows(void) {
+    if (wants_map() && front_app > 0) windows_find(front_app, set.v[SET_SURFACES] > 0, queue, ^(const window_map *m) { map = *m; });
+}
+
+// Wrecking ball: slides a window the way it was hit, further for a harder hit.
+static void knock(int which, tb_vec dir, double speed) {
+    if (which < 0 || which >= map.ground.n || button_down()) return;
+    double far = fmin(60, 12 + (speed - TB_HARD) / 50);
+    windows_knock(map.owner[which], map.ground.window[which], (tb_vec){dir.x * far, dir.y * far}, queue, ^{
+        say("[u 1]");
+        look_at_windows();
+    });
+    effects_play((int)set.v[SET_HAPTICS], set.v[SET_VOLUME], 0, true);
 }
 
 // The places the ball may roll: the screens, or only the active window when it starts inside it.
 static void set_bounds(tb_vec at) {
     load_screens();
     ball.bounce = soft_bounce;
-    if (!(set.v[SET_CAGE] > 0)) return;
+    caged = false;
+    if (!(set.v[SET_CAGE] > 0) || map.active < 0) return;
     tb_rect cut[16];
-    int n = tb_cage(screens, (int)screen_count, window, at, cut);
+    int n = tb_cage(screens, (int)screen_count, map.ground.window[map.active], at, cut);
     if (!n) return;
+    caged = true;
     memcpy(screens, cut, sizeof *cut * (size_t)n);
     screen_count = (uint32_t)n;
     ball.bounce = fmax(soft_bounce, 0.7);
@@ -281,11 +305,27 @@ static void felt(double t, double x, double y, double z) {
     double r[3] = {x, y, z};
     sensed = t;
     if (!sensing) return;
-    motion_sample(&moves, t, r, set.v[SET_NUDGE]);
+    motion_sample(&moves, t, r, (motion_wants){set.v[SET_NUDGE], set.v[SET_SLAP], set.v[SET_SHAKE] > 0 ? 0.5 : 0});
     if (!moves.levelled && t - sense_t > 1) motion_level(&moves);      // first time ever: it lies as it lies
     if (moves.step != (motion_step)told_step) {
         if (told_step > MOTION_READY && moves.step == MOTION_READY) save_pose();
         if (say("[m %d]", moves.step)) told_step = moves.step;
+    }
+    bool typing = since(kCGEventKeyDown) < 0.2, lifted = t - last_touch < 0.15;     // these shake it too
+    if (motion_slap(&moves) && ball.rolling && !typing && !lifted) {
+        tb_stop(&ball);
+        held = true;                                                   // gravity waits for the next touch
+        tb_vec at = ball.last_post;
+        say("[s %ld %ld]", lround(at.x), lround(at.y));
+        show_goal();
+        show_trail();
+    }
+    if (motion_shake(&moves) && !ball.touching && allowed(t) && !button_down()) {
+        tb_stop(&ball);
+        say("[x]");
+        effects_play((int)set.v[SET_HAPTICS], set.v[SET_VOLUME], 1, true);
+        show_goal();
+        show_trail();
     }
     tb_vec v;
     if (!motion_nudge(&moves, &v) || !(set.v[SET_NUDGE] > 0) || ball.touching || !allowed(t) || button_down()) return;
@@ -356,7 +396,7 @@ static void on_frame(double t, int contacts, bool sane) {
     }
     if (contacts) bad_frames = 0;
     bool was_rolling = ball.rolling;
-    if (contacts && !ball.touching) { gesture++; seen.n = 0; look_at_window(); }
+    if (contacts && !ball.touching) { gesture++; seen.n = 0; look_at_windows(); }
     if (contacts || ball.touching) { last_touch = t; held = false; }
     tb_vec at = cursor();
     bool pulling = band(t, contacts, at);
@@ -437,14 +477,18 @@ static void command(const char *line) {
     } else if (!strcmp(line, "F")) buttons_forget();
     else if (!strcmp(line, "L")) { motion_level(&moves); save_pose(); }
     else if (!strcmp(line, "U")) motion_setup(&moves);
-    else if (line[0] == 'W' && line[1] == ' ') { front_app = (pid_t)strtol(line + 2, NULL, 10); window = (tb_rect){0}; look_at_window(); }
+    else if (line[0] == 'W' && line[1] == ' ') { front_app = (pid_t)strtol(line + 2, NULL, 10); map.active = -1; look_at_windows(); }
+    else if (!strcmp(line, "B")) windows_restore();
     else if (settings_decode(line, &set)) {
         tb_tune(&ball, set.v[SET_SPEED], set.v[SET_ROLL], set.v[SET_SENSITIVITY]);
         tb_shape(&ball, (int)set.v[SET_BALL], set.v[SET_BOUNCE]);
         soft_bounce = ball.bounce;
         ball.spiral = (int)set.v[SET_SPIRAL];
         ball.hole = (int)set.v[SET_HOLE];
-        sense(set.v[SET_ACTIVE] > 0 && (set.v[SET_NUDGE] > 0 || set.v[SET_GRAVITY] == GRAVITY_TILT));
+        sense(set.v[SET_ACTIVE] > 0 && (set.v[SET_NUDGE] > 0 || set.v[SET_SLAP] > 0 || set.v[SET_SHAKE] > 0 || set.v[SET_GRAVITY] == GRAVITY_TILT));
+        ball.surfaces = set.v[SET_SURFACES] > 0;
+        ball.wrecks = set.v[SET_WRECK] > 0;
+        ball.ground = &map.ground;
         learning = set.v[SET_LEARN] > 0;
         buttons_learn(learning);
     }
@@ -469,7 +513,7 @@ int mover_main(void) {
     set = settings_defaults();
     effects_init();
     buttons_init();
-    cage_init();
+    windows_init();
     motion_init(&moves);
     load_pose();
     queue = dispatch_queue_create("trackball.mover",
@@ -501,7 +545,7 @@ int mover_main(void) {
         double t = guard_now();
         gravity(t);
         if (sensing && told_step != -2 && t - sense_t > 2 && t - sensed > 2 && say("[m -1]")) told_step = -2;   // no answer
-        if (set.v[SET_GRAVITY] > 0 || set.v[SET_NUDGE] > 0) look_at_window();
+        if (ball.rolling || set.v[SET_GRAVITY] > 0 || set.v[SET_NUDGE] > 0) look_at_windows();
         char c = ball.rolling ? ball.drifts || falls() ? 'g' : 'r' : health;
         ssize_t r = write(1, &c, 1);
         (void)r;

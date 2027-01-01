@@ -5,6 +5,9 @@
 
 #define TAIL    0.35        // seconds of movement in the trail
 #define POINTS  64
+#define BALLS   18          // little ones
+#define APART   0.9         // seconds before they are called back
+#define HOME_BY 2.6         // seconds after which they are gone, home or not
 
 // One screen, covered.
 @interface Pane : NSObject {
@@ -12,7 +15,7 @@
     NSPanel *panel;
     NSRect frame;
     CALayer *root;
-    CAShapeLayer *tail, *band, *peg;
+    CAShapeLayer *tail, *band, *peg, *balls;
 }
 @end
 @implementation Pane
@@ -25,6 +28,8 @@
     int _count;
     BOOL _trailing, _banding;
     tb_vec _anchor;
+    struct { tb_vec p, v; BOOL home; } _balls[BALLS];
+    double _burst, _last;                                   // when they burst, 0 for never; the last drawing
     double _busyUntil;                                      // sparks and ripples run until then
     NSColor *_color;
 }
@@ -49,9 +54,10 @@
             p->tail = [CAShapeLayer layer];
             p->band = [CAShapeLayer layer];
             p->peg = [CAShapeLayer layer];
+            p->balls = [CAShapeLayer layer];
             p->band.fillColor = NULL;
             p->band.lineCap = kCALineCapRound;
-            for (CAShapeLayer *l in @[p->tail, p->band, p->peg]) {
+            for (CAShapeLayer *l in @[p->tail, p->band, p->peg, p->balls]) {
                 l.contentsScale = screen.backingScaleFactor;
                 l.actions = @{@"path": NSNull.null, @"opacity": NSNull.null, @"hidden": NSNull.null, @"lineWidth": NSNull.null,
                               @"fillColor": NSNull.null, @"strokeColor": NSNull.null, @"shadowColor": NSNull.null};
@@ -65,7 +71,7 @@
     }
     _color = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.systemBlueColor;
     for (Pane *p in _panes) {
-        p->tail.fillColor = p->tail.shadowColor = p->band.strokeColor = p->peg.fillColor = _color.CGColor;
+        p->tail.fillColor = p->tail.shadowColor = p->band.strokeColor = p->peg.fillColor = p->balls.fillColor = _color.CGColor;
         if (!p->panel.visible) [p->panel orderFrontRegardless];
     }
     if (!_timer) {
@@ -77,11 +83,11 @@
 - (void)stop {
     _trailing = _banding = NO;
     _count = 0;
-    _busyUntil = 0;
+    _busyUntil = _burst = 0;
     [_timer invalidate];
     _timer = nil;
     for (Pane *p in _panes) {
-        p->tail.path = p->band.path = p->peg.path = NULL;
+        p->tail.path = p->band.path = p->peg.path = p->balls.path = NULL;
         [p->panel orderOut:nil];
     }
 }
@@ -111,8 +117,10 @@ static tb_vec pointer(void) {
     while (old < _count && t - _points[old].t > TAIL) old++;
     _count -= old;
     memmove(_points, _points + old, sizeof *_points * (size_t)_count);
-    if (!_trailing && !_banding && !_count && t > _busyUntil) { [self stop]; return; }
+    if (!_trailing && !_banding && !_count && !_burst && t > _busyUntil) { [self stop]; return; }
 
+    if (_burst) [self moveBalls:t to:at];
+    _last = t;
     double length = 0;
     for (int i = 1; i < _count; i++) length += hypot(_points[i].p.x - _points[i - 1].p.x, _points[i].p.y - _points[i - 1].p.y);
     double fast = fmin(1, length / TAIL / 1800);
@@ -151,6 +159,71 @@ static tb_vec pointer(void) {
             CGPathRelease(dot);
         } else p->band.path = p->peg.path = NULL;
     }
+}
+
+// They fly apart and bounce off the screen edges, then are pulled back to the pointer.
+- (void)moveBalls:(double)t to:(tb_vec)home {
+    double dt = fmin(fmax(t - _last, 0), 0.05), age = t - _burst;
+    int out = 0;
+    CGRect all = CGRectNull, own = CGRectNull;
+    CGDirectDisplayID id;
+    uint32_t n = 0;
+    if (CGGetDisplaysWithPoint(CGPointMake(home.x, home.y), 1, &id, &n) == kCGErrorSuccess && n) own = CGDisplayBounds(id);
+    all = CGRectIsNull(own) ? CGDisplayBounds(CGMainDisplayID()) : own;
+    for (int i = 0; i < BALLS; i++) {
+        if (_balls[i].home) continue;
+        tb_vec *p = &_balls[i].p, *v = &_balls[i].v;
+        double x = home.x - p->x, y = home.y - p->y, d = hypot(x, y);
+        if (age > APART) {
+            double pull = 2500 + 9000 * (age - APART), slow = exp(-6 * dt);
+            v->x = v->x * slow + (d > 0 ? x / d : 0) * pull * dt;
+            v->y = v->y * slow + (d > 0 ? y / d : 0) * pull * dt;
+            if (d < 14 || d < hypot(v->x, v->y) * dt) { _balls[i].home = YES; continue; }
+        } else {
+            double slow = exp(-1.8 * dt);
+            v->x *= slow;
+            v->y = v->y * slow + 500 * dt;
+        }
+        p->x += v->x * dt;
+        p->y += v->y * dt;
+        if (p->x < CGRectGetMinX(all) + 5 || p->x > CGRectGetMaxX(all) - 5) { v->x *= -0.8; p->x = fmin(fmax(p->x, CGRectGetMinX(all) + 5), CGRectGetMaxX(all) - 5); }
+        if (p->y < CGRectGetMinY(all) + 5 || p->y > CGRectGetMaxY(all) - 5) { v->y *= -0.8; p->y = fmin(fmax(p->y, CGRectGetMinY(all) + 5), CGRectGetMaxY(all) - 5); }
+        out++;
+    }
+    if (!out || age > HOME_BY) {
+        _burst = 0;
+        for (Pane *p in _panes) { p->balls.path = NULL; [self rippleAt:home size:26 on:p]; }
+        return;
+    }
+    for (Pane *p in _panes) {
+        CGMutablePathRef path = CGPathCreateMutable();
+        for (int i = 0; i < BALLS; i++) {
+            if (_balls[i].home) continue;
+            CGPoint c = local(p, _balls[i].p);
+            double r = 3 + i % 4;
+            CGPathAddEllipseInRect(path, NULL, CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r));
+        }
+        p->balls.path = path;
+        CGPathRelease(path);
+    }
+}
+
+- (void)scatter {
+    [self open];
+    tb_vec at = pointer();
+    for (int i = 0; i < BALLS; i++) {
+        double a = 2 * M_PI * (i + arc4random_uniform(1000) / 1000.0) / BALLS, s = 400 + arc4random_uniform(1100);
+        _balls[i].p = at;
+        _balls[i].v = (tb_vec){cos(a) * s, sin(a) * s};
+        _balls[i].home = NO;
+    }
+    _burst = _last = guard_now();
+    for (Pane *p in _panes) [self rippleAt:at size:40 on:p];
+}
+
+- (void)rippleAt:(tb_vec)at {
+    [self open];
+    for (Pane *p in _panes) [self rippleAt:at size:24 on:p];
 }
 
 - (void)trail:(BOOL)on {

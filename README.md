@@ -40,9 +40,13 @@ Choose **Settings…** from the menu bar circle, or open the app again. Changes 
   - **Black hole corner** swallows the ball and spits it out of the opposite corner. With the window cage on, it uses the corners of the window.
   - **Rubber band:** hold Control and Option, pull the pointer back and lift your finger to launch the ball. Let go of the keys first to call it off.
   - **Comet trail** and **Impact effects** draw a glowing tail, and sparks with a ripple and a thud at the edges.
+  - **Surfaces** makes the desktop ice, windows sand and the Dock rubber. The magnet still finds buttons, and a button in the Dock can still be reached.
+  - **Wrecking ball** pushes a window up to 60 points when the ball hits its edge fast, over 1,500 points per second. It moves your real windows, but never off the screen, never in full screen and never while you hold the mouse button. **Put Windows Back** in the menu bar menu undoes it, except for windows you have moved since. It forgets the old places when Trackball is turned off or quits.
 - **Motion:** all off by default.
   - **Gravity** pulls the ball down the screen, or whichever way you tip the laptop. It waits until the trackpad has been left alone for 0.7 seconds, leaves the ball on a button that caught it, and rests after a minute without a touch.
   - **Laptop flick** launches the ball when you give the laptop a short push sideways.
+  - **Slap to stop** freezes the rolling ball when you tap the laptop's body. Gravity then leaves it there until you touch the trackpad.
+  - **Shake to scatter** makes the pointer burst into little balls when you shake the laptop back and forth. They are only drawn: the pointer itself stays where it is.
   - **This Is Level** takes the way the laptop lies now as level. **Set Up Directions…** learns which way the sensor sits, in three steps. Do that once if the ball rolls the wrong way.
 
 Flick speed changes only the roll. While your finger is on the trackpad, the pointer follows the tracking speed in System Settings.
@@ -53,7 +57,7 @@ Choose an app under **Settings for**, or **Settings for [app]…** from the menu
 
 ### What it reads
 
-To find buttons, Trackball reads their position and type, never their text. Learn favorites also reads the internal name a developer gave a button. It stores only a scrambled number for each button and a score, on this Mac. The window cage reads where windows are, never what is in them. Tilt gravity and laptop flick read the MacBook's motion sensor, which needs no special rights.
+To find buttons, Trackball reads their position and type, never their text. Learn favorites also reads the internal name a developer gave a button. It stores only a scrambled number for each button and a score, on this Mac. The window cage, surfaces and wrecking ball read where windows and the Dock are, never what is in them. Everything under Motion except gravity down the screen reads the MacBook's motion sensor, which needs no special rights.
 
 ## Why it cannot hold your mouse
 
@@ -84,7 +88,7 @@ Quit it from the menu, then delete `~/Applications/Trackball.app` and its entry 
 - `src/buttons.m`: finds buttons near where a roll will stop, from while the finger still moves.
 - `src/learn.c`: remembers which buttons are clicked often.
 - `src/glow.m`, `src/show.m`: the light around the target button, and the trail, sparks and rubber band.
-- `src/cage.m`: where the active window is.
+- `src/windows.m`: where the windows and the Dock are, and the wrecking ball's knocks.
 - `src/imu.m`, `src/motion.c`: reads the motion sensor and makes sense of it.
 - `src/effects.m`, `src/click.c`: haptics and sound.
 - `src/settings.c`: ranges and defaults of every setting.

@@ -202,12 +202,36 @@ int main(void) {
     OK(!tb_throw(&b, t, c, (tb_vec){10, 0}) && !tb_throw(&b, t, c, (tb_vec){NAN, 900})); tb_touch(&b, t, 1, c, false, true); OK(!tb_throw(&b, t, c, (tb_vec){1400, 0}));
     NEW(700, 500); tb_throw(&b, t, c, (tb_vec){1e6, 0}); OK(hypot(b.vel.x, b.vel.y) <= TB_MAX_SPEED + 1);
 
+    // Surfaces: far on ice, short on sand, always stops in time, and it still finds buttons where it would stop.
+    { static tb_ground g; tb_rect wide = {0, 0, 90000, 1000}; double gone[3];
+      for (int k = 0; k < 3; k++) { NEW(100, 500); b.ground = &g; b.surfaces = k > 0; g.n = k == 2; g.window[0] = wide; flick(&b, &t, &c, 1200, 0, 1, false, true); tb_vec e = b.end; double x = c.x; roll(&b, &t, &c, &wide, 1); gone[k] = c.x - x; OK(fabs(c.x - e.x) < 25); }
+      printf("a 1200 pt/s flick: %.0f pt plain, %.0f on ice, %.0f on sand\n", gone[0], gone[1], gone[2]); OK(gone[1] > 1.8 * gone[0] && gone[2] < .7 * gone[0]);
+      for (int k = 0; k < TB_KINDS; k++) for (int l = 0; l <= 2; l++) for (int v = 300; v <= 6000; v += 300) { NEW(0, 500); tb_tune(&b, 2, l / 2.0, 1); tb_shape(&b, k, 1); b.ground = &g; b.surfaces = true; g.n = 0;
+        flick(&b, &t, &c, v, 0, 1, false, true); OK(roll(&b, &t, &c, &wide, 1) < TB_MAX_ROLL - .1); }
+      g.n = 1; g.window[0] = (tb_rect){600, 0, 1500, 1000}; int near = 0, hit = 0;                 // from ice onto sand
+      for (int l = 0; l <= 2; l++) for (int v = 600; v <= 2400; v += 300) for (int dx = -40; dx <= 40; dx += 20) { NEW(100, 500); tb_tune(&b, 1, l / 2.0, .5); b.ground = &g; b.surfaces = true; flick(&b, &t, &c, v, 0, 1, false, true);
+        tb_rect r = {b.end.x + dx - 15, 490, b.end.x + dx + 15, 510}; if (r.x1 > 1490 || !aim(&b, &r, 1, 1)) continue; near++; roll(&b, &t, &c, ONE, 1); hit += b.caught; }
+      printf("buttons across surfaces: %d of %d hit\n", hit, near); OK(near > 40 && hit == near);
+      // The Dock: bounces off it from above, rests on it under gravity, but may be entered for a button in it or left from inside.
+      g.n = 0; g.dock = (tb_rect){400, 920, 1100, 990}; NEW(700, 600); b.ground = &g; b.surfaces = true; flick(&b, &t, &c, 0, 1500, 1, false, true); { bool in = false; unsigned k = b.turns; while (b.rolling) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; in |= c.y >= 920; } OK(!in && b.turns > k); }
+      NEW(700, 600); b.ground = &g; b.surfaces = true; b.pull = (tb_vec){0, 900}; OK(tb_drift(&b, t, c, ONE, 1)); roll(&b, &t, &c, ONE, 1); OK(c.y == 919); OK(!tb_drift(&b, t, c, ONE, 1));
+      NEW(700, 600); b.ground = &g; b.surfaces = true; flick(&b, &t, &c, 0, 500, 1, false, true); { tb_rect icon = {c.x - 20, 930, c.x + 20, 970}; b.end = (tb_vec){c.x, 925}; b.span = 300; if (aim(&b, &icon, 1, 1)) { roll(&b, &t, &c, ONE, 1); OK(c.y >= 930); } else OK(false); }
+      NEW(700, 950); b.ground = &g; b.surfaces = true; flick(&b, &t, &c, 0, -900, 1, false, true); roll(&b, &t, &c, ONE, 1); OK(c.y < 800); g.dock = (tb_rect){0};
+
+      // Wrecking ball: one hit on a window's side, none when slow, when off, from inside, or coming out from under another window.
+      g.n = 2; g.window[0] = (tb_rect){600, 300, 1000, 700}; g.window[1] = (tb_rect){900, 100, 1400, 900};
+      for (int k = 0; k < 4; k++) { NEW(k == 2 ? 620 : 200, 500); tb_tune(&b, 1, 1, .5); b.ground = &g; b.wrecks = k != 1; flick(&b, &t, &c, k == 3 ? 600 : 2500, 0, 1, false, true); double v = b.vel.x; unsigned n = b.strikes;
+        while (b.rolling && c.x < 880) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; } OK(b.strikes - n == (k == 0)); if (k == 0) OK(b.struck == 0 && b.struck_dir.x > .9 && b.struck_speed >= TB_HARD && b.vel.x < v * .7);
+        while (b.rolling) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; } OK(b.strikes - n == (k == 0)); }
+      NEW(200, 500); tb_tune(&b, 1, 1, .5); b.ground = &g; b.wrecks = true; flick(&b, &t, &c, 2500, 0, 1, false, true); { unsigned n = b.strikes; b.aimed = true; b.target = (tb_vec){800, 500}; b.goal = (tb_rect){780, 490, 820, 510}; roll(&b, &t, &c, ONE, 1); OK(b.strikes == n); } }
+
     // Two million random inputs, including garbage.
     srand(1); tb_init(&b); t = 1; c = (tb_vec){700, 500}; double since = 0; long posts = 0;
     for (long i = 0; i < 2000000; i++) {
         t += rand() % 500 ? .008 : rand() % 3 - 1;
         bool btn = rand() % 200 == 0, ok = rand() % 300 != 0;
         if (rand() % 4000 == 0) tb_tune(&b, rand() % 5, rand() % 5 / 2.0 - .5, rand() % 7 == 0 ? NAN : rand() % 3 / 2.0), tb_shape(&b, rand() % 6 - 1, rand() % 5 ? rand() % 3 / 2.0 : NAN), b.hole = rand() % 6, b.spiral = rand() % 6, b.pull = (tb_vec){rand() % 3 * 500 - 500, rand() % 30 ? rand() % 3 * 900 - 900 : NAN};
+        if (rand() % 4000 == 0) { static tb_ground g; g.n = rand() % 4; for (int k = 0; k < g.n; k++) { double x = rand() % 2000, y = rand() % 800; g.window[k] = (tb_rect){x, y, x + rand() % 900, y + rand() % 600}; } g.dock = rand() % 2 ? (tb_rect){300, 900, 1200, 980} : (tb_rect){0}; b.ground = &g; b.surfaces = rand() % 2; b.wrecks = rand() % 2; }
         tb_vec r = c;
         if (rand() % 5000 == 0) r.x = rand() % 2 ? NAN : INFINITY;
         if (i / 14 % 6 == 0) {

@@ -9,5 +9,7 @@
 - (void)bandFrom:(tb_vec)anchor;
 - (void)bandOff;
 - (void)warpFrom:(tb_vec)from to:(tb_vec)to;
+- (void)rippleAt:(tb_vec)at;                                // where a slap froze the ball
+- (void)scatter;                                            // the pointer bursts into little balls, which come back
 - (void)stop;
 @end
