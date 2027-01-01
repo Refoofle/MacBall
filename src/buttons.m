@@ -97,16 +97,16 @@ static bool button_at(AXUIElementRef hit, double until, tb_button *out, uint64_t
 
 // What is at a point on screen. The glow of the menu bar process may lie on top of the button
 // it belongs to; then this asks the app right below it.
-static id element_at(double x, double y) {
+static id element_at(double x, double y, NSArray **windows) {
     AXUIElementRef hit = NULL;
     if (AXUIElementCopyElementAtPosition(everything, (float)x, (float)y, &hit) != kAXErrorSuccess || !hit) return nil;
     id element = CFBridgingRelease(hit);
     pid_t owner = 0, ours = getppid();
     AXUIElementGetPid((__bridge AXUIElementRef)element, &owner);
     if (owner != ours) return element;
-    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    if (!*windows) *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
     bool glow = false;
-    for (NSDictionary *w in windows) {                      // front to back
+    for (NSDictionary *w in *windows) {                      // front to back
         CGRect r;
         if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r) ||
             !CGRectContainsPoint(r, CGPointMake(x, y)) || [w[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
@@ -127,6 +127,7 @@ static int search(const tb_vec *spots, int count, unsigned mine, tb_button *foun
     double until = guard_now() + TIME_LIMIT;
     int n = 0;
     bool favour = learning && habits.n;
+    NSArray *windows = nil;                           // looked up once at most
     NSMutableSet *seen = [NSMutableSet set];          // most spots land on the same few elements
     for (int k = 0; k < count; k++) {
         if (n == BUTTONS_MAX || guard_now() >= until || atomic_load(&newest) != mine) break;
@@ -134,7 +135,7 @@ static int search(const tb_vec *spots, int count, unsigned mine, tb_button *foun
         bool covered = false;
         for (int i = 0; i < n; i++) covered |= x >= found[i].r.x0 && x < found[i].r.x1 && y >= found[i].r.y0 && y < found[i].r.y1;
         if (covered) continue;
-        id element = element_at(x, y);
+        id element = element_at(x, y, &windows);
         if (!element || [seen containsObject:element]) continue;
         [seen addObject:element];
         uint64_t key;
@@ -192,7 +193,8 @@ void buttons_learn(bool on) {
 void buttons_clicked(tb_vec at) {
     dispatch_async(queue, ^{
         @autoreleasepool {
-            id element = learning ? element_at(at.x, at.y) : nil;
+            NSArray *windows = nil;
+            id element = learning ? element_at(at.x, at.y, &windows) : nil;
             if (!element) return;
             tb_button b; uint64_t key;
             if (!button_at((__bridge AXUIElementRef)element, guard_now() + TIME_LIMIT, &b, &key)) return;

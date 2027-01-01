@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     }
     char note[48] = "";                                       // text between the heartbeats
     OK(guard_start(&g, argv[0], "notes")); OK(!guard_note(&g, note)); usleep(350000); OK(guard_poll(&g) == GUARD_OK);
-    OK(g.state == 'r' && g.roll_since > 0); OK(guard_note(&g, note) && !strcmp(note, "g -5 6 7 8")); OK(!guard_note(&g, note)); guard_kill(&g);
+    OK(g.state == 'r' && g.roll_since > 0); OK(guard_note(&g, note) && !strcmp(note, "g 1 -2 3 4")); int more = 0; while (guard_note(&g, note)) { more++; OK(!strncmp(note, "g ", 2)); } OK(more % 2 == 1 && !strcmp(note, "g -5 6 7 8")); guard_kill(&g);
 
     const char *any[] = {"good", "spin", "stubborn"};        // the shortcut path
     for (int i = 0; i < 3; i++) {

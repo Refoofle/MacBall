@@ -8,8 +8,10 @@
 #import <mach-o/dyld.h>
 #import "glow.h"
 #import "guard.h"
+#import "imu.h"
 #import "mover.h"
 #import "settings.h"
+#import "show.h"
 #import "window.h"
 
 static NSString *const kShortcut = @"⌃⌥⌘T";
@@ -32,7 +34,10 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *_apps;    // what single apps change
     NSString *_front;                          // the app in front, other than this one
     BOOL _selfInFront;
+    int _motion;                               // what the mover last said about the motion sensor
     Glow *_glow;
+    Show *_show;
+    pid_t _frontPid;
     dispatch_source_t _ear;                    // hears the mover at once instead of at the next tick
     SettingsWindow *_window;
     double _lastToggle, _lastTrustCheck;
@@ -58,6 +63,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     for (NSString *app in savedApps)
         if ([savedApps[app] isKindOfClass:NSDictionary.class]) _apps[app] = savedApps[app];
     _glow = [Glow new];
+    _show = [Show new];
     _busy = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                         reason:@"Watching over the trackball"];
 
@@ -100,7 +106,16 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     return NO;
 }
 
-- (void)applicationWillTerminate:(NSNotification *)note { (void)note; guard_kill(&_guard); }
+- (void)applicationWillTerminate:(NSNotification *)note { (void)note; guard_kill(&_guard); [self restSensor]; }
+
+// The mover is killed without warning, so it cannot do this itself.
+- (void)restSensor { if ([self usesSensor]) imu_rest(); }
+
+- (BOOL)usesSensor {
+    if (_settings.v[SET_GRAVITY] == GRAVITY_TILT || _settings.v[SET_NUDGE] > 0) return YES;
+    for (NSString *app in _apps) if ([self setting:SET_GRAVITY app:app] == GRAVITY_TILT || [self setting:SET_NUDGE app:app] > 0) return YES;
+    return NO;
+}
 
 - (void)toggle {
     double now = guard_now();
@@ -112,6 +127,8 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 - (void)turnOff {
     guard_kill(&_guard);                       // first, before anything that could fail
     _wanted = NO;
+    [self clearScreen];
+    [self restSensor];
     [self showState];
 }
 
@@ -131,6 +148,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     if (_wanted && !_paused && _guard.pid <= 0 && AXIsProcessTrusted() && guard_start(&_guard, _path, "--mover")) {
         guard_send(&_guard, ".\n");
         [self sendSettings];
+        [self sendFront];
         [self listen];
     }
     [self showState];
@@ -172,9 +190,11 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
         if (!AXIsProcessTrusted()) guard_kill(&_guard);
         else if (_guard.pid <= 0) [self startMover];
     }
-    if (_guard.pid <= 0) [_glow hide];
+    if (_guard.pid <= 0) [self clearScreen];
     [self showState];
 }
+
+- (void)clearScreen { [_glow hide]; [_show stop]; }
 
 - (void)watch {
     switch (guard_poll(&_guard)) {
@@ -184,10 +204,21 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
         case GUARD_OK: case GUARD_IDLE: break;
     }
     char note[48];
-    long x0, y0, x1, y1;
-    if (!guard_note(&_guard, note)) return;
-    if (sscanf(note, "g %ld %ld %ld %ld", &x0, &y0, &x1, &y1) == 4) [_glow show:(tb_rect){x0, y0, x1, y1}];
-    else [_glow hide];
+    while (guard_note(&_guard, note)) [self draw:note];
+}
+
+- (void)draw:(const char *)note {
+    long v[5] = {0};
+    int n = sscanf(note + 1, "%ld %ld %ld %ld %ld", &v[0], &v[1], &v[2], &v[3], &v[4]);
+    tb_vec a = {v[0], v[1]}, b = {v[2], v[3]};
+    switch (note[0]) {
+        case 'g': if (n == 4) [_glow show:(tb_rect){v[0], v[1], v[2], v[3]}]; else [_glow hide]; break;
+        case 't': [_show trail:n == 1 && v[0]]; break;
+        case 'h': if (n == 5) [_show hitAt:a away:b speed:v[4]]; break;
+        case 'b': if (n == 2) [_show bandFrom:a]; else [_show bandOff]; break;
+        case 'w': if (n == 4) [_show warpFrom:a to:b]; break;
+        case 'm': if (n == 1) [_window showMotion:(int)v[0]]; _motion = n == 1 ? (int)v[0] : 0; break;
+    }
 }
 
 - (void)stoppedBecause:(NSString *)why {
@@ -221,7 +252,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 }
 
 - (void)sendSettings {
-    char line[192];
+    char line[256];
     settings now;
     for (int i = 0; i < SET_COUNT; i++) now.v[i] = [self setting:i app:[self current]];
     if (_guard.pid > 0) _unsent = !(settings_encode(&now, line, sizeof line) && guard_send(&_guard, line));
@@ -234,7 +265,15 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 - (void)inFront:(NSRunningApplication *)app {
     _selfInFront = app.processIdentifier == getpid();
     if (!_selfInFront) _front = app.bundleIdentifier;
+    _frontPid = app.processIdentifier;
     [self sendSettings];
+    [self sendFront];
+}
+
+- (void)sendFront {
+    char line[24];
+    snprintf(line, sizeof line, "W %d\n", _frontPid);
+    guard_send(&_guard, line);
 }
 
 // Whose settings count now. In the settings window that is the app being set up, to try it out.
@@ -291,6 +330,9 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 
 - (void)settingsWindowChanged { [self sendSettings]; }
 
+- (void)setLevel { guard_send(&_guard, "L\n"); }
+- (void)setUpMotion { guard_send(&_guard, "U\n"); }
+
 - (void)forgetButtons {
     if (_guard.pid <= 0 || !guard_send(&_guard, "F\n")) [NSUserDefaults.standardUserDefaults removeObjectForKey:@"learned"];
 }
@@ -304,6 +346,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 
 - (void)openSettingsFor:(NSString *)app {
     if (!_window) _window = [[SettingsWindow alloc] initWithOwner:self shortcut:kShortcut];
+    [_window showMotion:_motion];
     [self showState];
     [_window showApp:app];
 }

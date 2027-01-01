@@ -3,6 +3,27 @@
 
 #define ROOM 14.0       // points around the button for the light to fade out in
 
+NSPanel *glass_panel(void) {
+    NSPanel *p = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 10, 10)
+                                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                          backing:NSBackingStoreBuffered defer:NO];
+    p.opaque = NO;
+    p.backgroundColor = NSColor.clearColor;
+    p.hasShadow = NO;
+    p.ignoresMouseEvents = YES;
+    p.hidesOnDeactivate = NO;
+    p.releasedWhenClosed = NO;
+    p.level = NSPopUpMenuWindowLevel + 1;
+    p.animationBehavior = NSWindowAnimationBehaviorNone;
+    p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
+                                NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    p.accessibilityElement = NO;
+    NSView *view = [NSView new];
+    view.wantsLayer = YES;
+    p.contentView = view;
+    return p;
+}
+
 @implementation Glow {
     NSPanel *_panel;
     CALayer *_ring;
@@ -10,29 +31,13 @@
 }
 
 - (void)build {
-    _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 10, 10)
-                                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                          backing:NSBackingStoreBuffered defer:NO];
-    _panel.opaque = NO;
-    _panel.backgroundColor = NSColor.clearColor;
-    _panel.hasShadow = NO;
-    _panel.ignoresMouseEvents = YES;
-    _panel.hidesOnDeactivate = NO;
-    _panel.releasedWhenClosed = NO;
-    _panel.level = NSPopUpMenuWindowLevel + 1;
-    _panel.animationBehavior = NSWindowAnimationBehaviorNone;
-    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
-                                NSWindowCollectionBehaviorIgnoresCycle | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    _panel.accessibilityElement = NO;
-    NSView *view = [NSView new];
-    view.wantsLayer = YES;
-    _panel.contentView = view;
+    _panel = glass_panel();
     _ring = [CALayer layer];
     _ring.borderWidth = 2;
     _ring.shadowOpacity = 1;
     _ring.shadowRadius = 6;
     _ring.shadowOffset = CGSizeZero;
-    [view.layer addSublayer:_ring];
+    [_panel.contentView.layer addSublayer:_ring];
 }
 
 - (void)show:(tb_rect)b {

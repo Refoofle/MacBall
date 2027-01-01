@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 static int fails;
 #define OK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 static const tb_rect ONE[] = {{0, 0, 1500, 1000}};
@@ -166,12 +167,47 @@ int main(void) {
       n = tb_spots_ahead(o, (tb_vec){0, -1}, s); OK(n > 50 && n <= TB_SPOTS_MAX); for (int i = 0; i < n; i++) OK(s[i].y < 60 && hypot(s[i].x - 50, s[i].y - 60) <= TB_AHEAD + .01);
       OK(tb_spots_around(o, 1e9, s) == TB_SPOTS_MAX && tb_spots_around(o, NAN, s) <= 1); }
 
+    // Spiral: circles the button the right number of times, then lands on it, in time.
+    for (int k = 1; k <= 4; k++) for (int l = 0; l <= 2; l++) { NEW(100, 500); tb_tune(&b, 1, l / 2.0, .5); b.spiral = k; flick(&b, &t, &c, 1500, 0, 1, false, true);
+      tb_rect on = {b.end.x - 15, 495, b.end.x + 15, 515}; OK(aim(&b, &on, 1, 1)); double t0 = t, turn = 0, old = 0; bool was = false; tb_vec g = b.target;
+      while (b.rolling && t - t0 < 10) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; if (!b.spinning && !b.caught) continue;
+          double a = atan2(b.pos.y - g.y, b.pos.x - g.x); if (was && b.spinning) turn += remainder(a - old, 2 * M_PI); old = a; was = true; }
+      OK(b.caught && hypot(c.x - g.x, c.y - g.y) < 2 && t - t0 < TB_MAX_ROLL + TB_SPIRAL); OK(fabs(fabs(turn) - k) > 0 && fabs(turn) > k * 2 * M_PI * .85 && fabs(turn) < k * 2 * M_PI * 1.05); }
+    NEW(100, 500); b.spiral = 3; flick(&b, &t, &c, 1500, 0, 1, false, true); { tb_rect on = {b.end.x - 15, 495, b.end.x + 15, 515}; aim(&b, &on, 1, 1);
+      while (!b.spinning && b.rolling) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; } OK(b.spinning); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling && !b.spinning); }
+
+    // Window cage: the ball never leaves, bounces hard, and no cage applies from outside the window.
+    { tb_rect in[4], w = {300, 200, 900, 700}, across = {1400, 100, 1700, 500}; tb_vec mid = {600, 400}, out = {100, 100}; OK(tb_cage(TWO, 2, w, mid, in) == 1); OK(!memcmp(&in[0], &w, sizeof w));
+      OK(tb_cage(TWO, 2, w, out, in) == 0); OK(tb_cage(TWO, 2, across, (tb_vec){1600, 200}, in) == 2); OK(tb_cage(ONE, 1, (tb_rect){0}, mid, in) == 0);
+      for (int a = 0; a < 16; a++) { NEW(600, 450); tb_tune(&b, 2, 1, .5); b.bounce = .7; flick(&b, &t, &c, 900 * cos(a * M_PI / 8 + .1), 900 * sin(a * M_PI / 8 + .1), 1, false, true); unsigned k = b.turns;
+        if (!tb_cage(ONE, 1, w, c, in)) continue; while (b.rolling) { t += .008; if (tb_step(&b, t, c, false, true, in, 1, &p)) c = p; OK(c.x >= w.x0 && c.x < w.x1 && c.y >= w.y0 && c.y < w.y1); } OK(b.turns > k); } }
+
+    // Black hole: swallows a ball rolling by, once, and spits it out at the other end of the same screen.
+    for (int h = TB_TOP_LEFT; h < TB_CORNERS; h++) { bool right = h == TB_TOP_RIGHT || h == TB_BOTTOM_RIGHT, low = h == TB_BOTTOM_LEFT || h == TB_BOTTOM_RIGHT;
+      NEW(right ? 1200 : 300, low ? 700 : 300); b.hole = h; flick(&b, &t, &c, right ? 900 : -900, low ? 900 : -900, 1, false, true); unsigned k = b.warps; double near = 1e9;
+      while (b.rolling) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) { c = p; } near = fmin(near, hypot(c.x - (right ? 1500 : 0), c.y - (low ? 1000 : 0))); }
+      OK(b.warps == k + 1); OK(near > 2); OK((c.x < 750) == right && (c.y < 500) == low); }
+    NEW(300, 300); flick(&b, &t, &c, -900, -900, 1, false, true); { unsigned k = b.warps; roll(&b, &t, &c, ONE, 1); OK(b.warps == k); }
+
+    // Gravity: falls to the floor and rests there; too weak a pull does nothing; a finger always stops it.
+    NEW(700, 300); b.pull = (tb_vec){0, 900}; b.bounce = .5; OK(tb_drift(&b, t, c, ONE, 1)); { double s = roll(&b, &t, &c, ONE, 1); OK(c.y == 999 && fabs(c.x - 700) < 1 && s > .5 && s < 9); }
+    OK(!tb_drift(&b, t, c, ONE, 1)); b.pull = (tb_vec){900, 900}; OK(tb_drift(&b, t, c, ONE, 1)); roll(&b, &t, &c, ONE, 1); OK(c.x == 1499 && c.y == 999); OK(!tb_drift(&b, t, c, ONE, 1));
+    b.pull = (tb_vec){-900, 0}; OK(tb_drift(&b, t, c, ONE, 1)); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling && !tb_drift(&b, t, c, ONE, 1));
+    NEW(700, 300); b.pull = (tb_vec){0, 40}; OK(!tb_drift(&b, t, c, ONE, 1)); b.pull = (tb_vec){NAN, 900}; OK(!tb_drift(&b, t, c, ONE, 1));
+    NEW(700, 300); tb_tune(&b, 1, 1, .5); b.pull = (tb_vec){0, 200}; OK(tb_drift(&b, t, c, ONE, 1)); roll(&b, &t, &c, ONE, 1); OK(c.y == 999);                  // even gently, on a long roll
+    NEW(100, 500); b.pull = (tb_vec){0, 600}; flick(&b, &t, &c, 1500, 0, 1, false, true); { double x = c.x; roll(&b, &t, &c, ONE, 1); OK(c.x > x + 200 && c.y == 999); }   // a flick turns into an arc
+
+    // Rubber band and laptop flick.
+    NEW(700, 500); OK(tb_throw(&b, t, c, (tb_vec){1400, 0}) && !tb_small(&b, 1)); { double x = c.x; roll(&b, &t, &c, ONE, 1); OK(c.x > x + 100); }
+    OK(!tb_throw(&b, t, c, (tb_vec){10, 0}) && !tb_throw(&b, t, c, (tb_vec){NAN, 900})); tb_touch(&b, t, 1, c, false, true); OK(!tb_throw(&b, t, c, (tb_vec){1400, 0}));
+    NEW(700, 500); tb_throw(&b, t, c, (tb_vec){1e6, 0}); OK(hypot(b.vel.x, b.vel.y) <= TB_MAX_SPEED + 1);
+
     // Two million random inputs, including garbage.
     srand(1); tb_init(&b); t = 1; c = (tb_vec){700, 500}; double since = 0; long posts = 0;
     for (long i = 0; i < 2000000; i++) {
         t += rand() % 500 ? .008 : rand() % 3 - 1;
         bool btn = rand() % 200 == 0, ok = rand() % 300 != 0;
-        if (rand() % 4000 == 0) tb_tune(&b, rand() % 5, rand() % 5 / 2.0 - .5, rand() % 7 == 0 ? NAN : rand() % 3 / 2.0), tb_shape(&b, rand() % 6 - 1, rand() % 5 ? rand() % 3 / 2.0 : NAN);
+        if (rand() % 4000 == 0) tb_tune(&b, rand() % 5, rand() % 5 / 2.0 - .5, rand() % 7 == 0 ? NAN : rand() % 3 / 2.0), tb_shape(&b, rand() % 6 - 1, rand() % 5 ? rand() % 3 / 2.0 : NAN), b.hole = rand() % 6, b.spiral = rand() % 6, b.pull = (tb_vec){rand() % 3 * 500 - 500, rand() % 30 ? rand() % 3 * 900 - 900 : NAN};
         tb_vec r = c;
         if (rand() % 5000 == 0) r.x = rand() % 2 ? NAN : INFINITY;
         if (i / 14 % 6 == 0) {
@@ -182,6 +218,7 @@ int main(void) {
         } else {
             if (b.touching) tb_touch(&b, t, 0, r, btn, ok);
             if (rand() % 20 == 0) { tb_rect r[2]; for (int k = 0; k < 2; k++) { double x = rand() % 3600 - 100, y = rand() % 1300 - 250; r[k] = (tb_rect){x, y, rand() % 50 ? x + rand() % 80 : NAN, y + rand() % 40}; } aim(&b, r, 2, rand() % 4 / 2.0); if (rand() % 2) { tb_button q[2] = {{r[0], 1}, {r[1], NAN}}; tb_next(&b, q, 2); } }
+            if (rand() % 400 == 0) tb_throw(&b, t, r, (tb_vec){rand() % 4000 - 2000, rand() % 4000 - 2000}); else if (rand() % 100 == 0) tb_drift(&b, t, r, TWO, 2);
             bool was = b.rolling;
             bool post = tb_step(&b, t, r, btn, ok, TWO, 2, &p);
             if (post) {
@@ -191,7 +228,7 @@ int main(void) {
             }
         }
         tb_tick(&b, t, r, rand() % 50);
-        if (!b.rolling) since = t; OK(t - since <= TB_MAX_ROLL + .3);
+        if (!b.rolling) since = t; OK(t - since <= (b.drifts ? TB_DRIFT : TB_MAX_ROLL) + TB_SPIRAL + .3);
         if (fails > 20) break;
     }
     printf("random inputs: %ld pointer moves checked\n", posts);

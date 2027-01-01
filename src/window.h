@@ -9,6 +9,8 @@
 - (NSArray<NSString *> *)appsWithSettings;
 - (void)addApp:(NSString *)app;
 - (void)forgetButtons;
+- (void)setLevel;                                       // the laptop lies level now
+- (void)setUpMotion;                                    // learn which way the motion sensor sits
 - (void)settingsWindowChanged;                          // another app chosen, or the window closed
 - (void)toggle;
 - (void)openPermission;
@@ -22,4 +24,5 @@ NSString *app_name(NSString *app);
 - (instancetype)initWithOwner:(id<SettingsWindowOwner>)owner shortcut:(NSString *)shortcut;
 - (void)showApp:(NSString *)app;
 - (void)showState:(NSString *)text on:(BOOL)on needsPermission:(BOOL)needs;
+- (void)showMotion:(int)step;                           // a motion_step, or -1 when the sensor does not answer
 @end

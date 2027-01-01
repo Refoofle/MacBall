@@ -1,15 +1,20 @@
 #import "window.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "motion.h"
 #import "settings.h"
 
 #define WIDTH 432.0
 
 typedef enum { SLIDER, SWITCH, CHOICE } control;
-typedef struct { int which; int tab; control kind; const char *label, *help; } row;
-static const char *const TABS[] = {"Ball", "Clicks", "Buttons"};
+typedef struct { int which; int tab; control kind; const char *label, *help; const char *const *choices; } row;
+static const char *const TABS[] = {"Ball", "Clicks", "Buttons", "Fun", "Motion"};
+static const char *const BALLS[] = {"Standard", "Bowling ball", "Ping pong ball", "Ice puck", NULL};    // in tb_kind order
+static const char *const CORNERS[] = {"Off", "Top left", "Top right", "Bottom left", "Bottom right", NULL};
+static const char *const GRAVITIES[] = {"Off", "Down the screen", "Follows the laptop\u2019s tilt", NULL};
+enum { BUTTONS_TAB = 2, MOTION_TAB = 4 };
 enum { TAB_COUNT = sizeof TABS / sizeof *TABS };
 static const row ROWS[] = {
-    {SET_BALL, 0, CHOICE, "Ball type", "Each has its own weight and friction. The sliders below still count"},
+    {SET_BALL, 0, CHOICE, "Ball type", "Each has its own weight and friction. The sliders below still count", BALLS},
     {SET_SPEED, 0, SLIDER, "Flick speed", "How fast the pointer leaves your finger"},
     {SET_ROLL, 0, SLIDER, "Roll length", "How long the ball keeps rolling"},
     {SET_SENSITIVITY, 0, SLIDER, "Flick sensitivity", "Higher rolls on gentler flicks; lower avoids accidental rolls"},
@@ -23,13 +28,22 @@ static const row ROWS[] = {
     {SET_NEXT, 2, SLIDER, "Next button", "A small flick goes to the next button in that direction. Higher counts stronger flicks as small"},
     {SET_GLOW, 2, SWITCH, "Target glow", "Lights up the button the ball is heading for"},
     {SET_LEARN, 2, SWITCH, "Learn favorites", "The magnet slowly favors the buttons you click most"},
+    {SET_CAGE, 3, SWITCH, "Window cage", "A roll bounces around inside the active window. Drag with your finger to get out"},
+    {SET_SPIRAL, 3, SLIDER, "Spiral landing", "How often the ball circles its button before landing. Needs the button magnet or next button"},
+    {SET_HOLE, 3, CHOICE, "Black hole corner", "Swallows the ball and spits it out of the opposite corner", CORNERS},
+    {SET_BAND, 3, SWITCH, "Rubber band", "Hold Control and Option, pull back and lift your finger to launch the ball"},
+    {SET_TRAIL, 3, SWITCH, "Comet trail", "The ball leaves a glowing tail, longer and brighter with speed"},
+    {SET_IMPACT, 3, SWITCH, "Impact effects", "Sparks, a ripple and a thud when the ball hits an edge"},
+    {SET_GRAVITY, 4, CHOICE, "Gravity", "Pulls the ball whenever no finger is on the trackpad", GRAVITIES},
+    {SET_PULL, 4, SLIDER, "Gravity strength", "How hard gravity pulls"},
+    {SET_NUDGE, 4, SLIDER, "Laptop flick", "Give the laptop a short push sideways to launch the ball that way. Higher needs less force"},
 };
 enum { ROW_COUNT = sizeof ROWS / sizeof *ROWS };
-static const char *const BALLS[] = {"Standard", "Bowling ball", "Ping pong ball", "Ice puck"};    // in tb_kind order
 
 static NSString *describe(int which, double v) {
     if (which == SET_HAPTICS || which == SET_CATCH) return v < 1 ? @"Off" : [NSString stringWithFormat:@"%.0f of 6", v];
-    if ((which == SET_VOLUME || which == SET_MAGNET || which == SET_BOUNCE || which == SET_NEXT) && v < 0.005) return @"Off";
+    if ((which == SET_VOLUME || which == SET_MAGNET || which == SET_BOUNCE || which == SET_NEXT || which == SET_NUDGE) && v < 0.005) return @"Off";
+    if (which == SET_SPIRAL) return v < 1 ? @"Off" : [NSString stringWithFormat:@"%.0f×", v];
     if (which == SET_SPACING) return [NSString stringWithFormat:@"%.0f pt", v];
     return [NSString stringWithFormat:@"%.0f%%", v * 100];
 }
@@ -53,7 +67,8 @@ static NSStackView *column(void) {
     NSWindow *_window;
     NSSwitch *_power;
     NSTextField *_state;
-    NSButton *_permission, *_active, *_reset, *_forget;
+    NSButton *_permission, *_active, *_reset, *_forget, *_level, *_setup;
+    NSTextField *_motion;
     NSPopUpButton *_apps;
     NSSegmentedControl *_tabs;
     NSStackView *_pages[TAB_COUNT];
@@ -93,7 +108,7 @@ static NSStackView *column(void) {
     appsLine.spacing = 10;
     _active = [NSButton checkboxWithTitle:@"Use Trackball in this app" target:self action:@selector(active:)];
 
-    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[@(TABS[0]), @(TABS[1]), @(TABS[2])]
+    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[@(TABS[0]), @(TABS[1]), @(TABS[2]), @(TABS[3]), @(TABS[4])]
                                               trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tab:)];
     _tabs.selectedSegment = 0;
     _tabs.segmentDistribution = NSSegmentDistributionFillEqually;
@@ -114,7 +129,18 @@ static NSStackView *column(void) {
     }
     for (int i = 0; i < ROW_COUNT; i++) [_pages[ROWS[i].tab] addArrangedSubview:[self line:i]];
     _forget = [NSButton buttonWithTitle:@"Forget Learned Buttons" target:self action:@selector(forget:)];
-    [_pages[TAB_COUNT - 1] addArrangedSubview:_forget];
+    [_pages[BUTTONS_TAB] addArrangedSubview:_forget];
+    _level = [NSButton buttonWithTitle:@"This Is Level" target:self action:@selector(level:)];
+    _level.toolTip = @"Takes the way the laptop lies now as level, so the ball rests";
+    _setup = [NSButton buttonWithTitle:@"Set Up Directions…" target:self action:@selector(setUp:)];
+    _setup.toolTip = @"Do this once, if the ball rolls the wrong way";
+    NSStackView *buttons = [NSStackView stackViewWithViews:@[_level, _setup]];
+    [_pages[MOTION_TAB] addArrangedSubview:buttons];
+    _motion = [NSTextField wrappingLabelWithString:@""];
+    _motion.textColor = NSColor.secondaryLabelColor;
+    [_motion.widthAnchor constraintEqualToConstant:WIDTH].active = YES;
+    [_pages[MOTION_TAB] addArrangedSubview:_motion];
+    [self showMotion:0];
 
     _reset = [NSButton buttonWithTitle:@"" target:self action:@selector(reset:)];
     for (int i = 0; i < TAB_COUNT; i++) [body setCustomSpacing:22 afterView:_pages[i]];
@@ -159,7 +185,7 @@ static NSStackView *column(void) {
         _controls[i] = s;
     } else {
         NSPopUpButton *p = [NSPopUpButton new];
-        for (size_t k = 0; k < sizeof BALLS / sizeof *BALLS; k++) [p addItemWithTitle:@(BALLS[k])];
+        for (int k = 0; r.choices[k]; k++) [p addItemWithTitle:@(r.choices[k])];
         [p.widthAnchor constraintEqualToConstant:230].active = YES;
         _controls[i] = p;
     }
@@ -221,6 +247,7 @@ static NSStackView *column(void) {
     [_apps selectItem:current];
 
     for (int i = 0; i < ROW_COUNT; i++) [self refreshRow:i];
+    [self refreshMotion];
     _active.hidden = !_app;
     _active.state = [_owner setting:SET_ACTIVE app:_app] > 0 ? NSControlStateValueOn : NSControlStateValueOff;
     _reset.title = _app ? @"Remove Settings for This App" : @"Reset to Defaults";
@@ -251,6 +278,11 @@ static NSStackView *column(void) {
     if (ROWS[i].kind == SWITCH) v = ((NSSwitch *)c).state == NSControlStateValueOn;
     [_owner change:ROWS[i].which to:v app:_app];
     [self refreshRow:i];
+    [self refreshMotion];
+}
+
+- (void)refreshMotion {
+    _level.enabled = _setup.enabled = [_owner setting:SET_GRAVITY app:_app] == GRAVITY_TILT || [_owner setting:SET_NUDGE app:_app] > 0;
 }
 
 - (void)tab:(id)sender {
@@ -286,6 +318,21 @@ static NSStackView *column(void) {
 - (void)active:(NSButton *)b { [_owner change:SET_ACTIVE to:b.state == NSControlStateValueOn app:_app]; }
 - (void)power:(id)sender { (void)sender; [_owner toggle]; }
 - (void)permission:(id)sender { (void)sender; [_owner openPermission]; }
+- (void)showMotion:(int)step {
+    static NSString *const SAY[] = {
+        [MOTION_READY] = @"Tilt gravity and laptop flick use the MacBook’s motion sensor. If the ball rolls the wrong way, set up the directions once.",
+        [MOTION_LIFT_RIGHT] = @"Step 1 of 3: lift the right edge about 3 cm and hold it there.",
+        [MOTION_LOWER] = @"Step 2 of 3: put it down flat again.",
+        [MOTION_LIFT_BACK] = @"Step 3 of 3: lift the back edge, by the hinge, and hold it there.",
+    };
+    _motion.stringValue = step < 0 ? @"The motion sensor does not answer. Tilt gravity pulls down the screen instead, and laptop flick does nothing."
+                                   : SAY[step <= MOTION_LIFT_BACK ? step : 0];
+    _motion.textColor = step > 0 ? NSColor.labelColor : NSColor.secondaryLabelColor;
+    if (_window) [self fit];
+}
+
+- (void)level:(id)sender { (void)sender; [_owner setLevel]; }
+- (void)setUp:(id)sender { (void)sender; [_owner setUpMotion]; }
 - (void)forget:(id)sender { (void)sender; [_owner forgetButtons]; }
 - (void)reset:(id)sender {
     (void)sender;

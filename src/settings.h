@@ -5,7 +5,9 @@
 #include <stddef.h>
 
 enum { SET_SPEED, SET_ROLL, SET_SENSITIVITY, SET_SPACING, SET_HAPTICS, SET_VOLUME, SET_PITCH, SET_MAGNET,
-       SET_BALL, SET_BOUNCE, SET_NEXT, SET_GLOW, SET_CATCH, SET_LEARN, SET_ACTIVE, SET_COUNT };
+       SET_BALL, SET_BOUNCE, SET_NEXT, SET_GLOW, SET_CATCH, SET_LEARN, SET_ACTIVE,
+       SET_CAGE, SET_SPIRAL, SET_HOLE, SET_BAND, SET_TRAIL, SET_IMPACT, SET_GRAVITY, SET_PULL, SET_NUDGE, SET_COUNT };
+enum { GRAVITY_OFF, GRAVITY_DOWN, GRAVITY_TILT };
 typedef struct { const char *key; double min, max, def; } set_range;
 extern const set_range SET_RANGE[SET_COUNT];
 
@@ -18,6 +20,6 @@ bool settings_whole(int which);                                     // takes onl
 bool settings_decode(const char *line, settings *s);                 // all or nothing
 
 // Splits incoming bytes into lines; over-long lines are dropped whole.
-typedef struct { char text[192]; size_t n; bool skip; } line_reader;
+typedef struct { char text[256]; size_t n; bool skip; } line_reader;
 bool line_feed(line_reader *r, char c);                              // true when r->text is a full line
 #endif

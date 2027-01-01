@@ -78,7 +78,8 @@ bool guard_start(guard *g, const char *path, const char *arg) {
     g->pid = pid;
     g->started = g->beat = guard_now();
     g->roll_since = 0;
-    g->heard = g->in_note = g->has_note = false;
+    g->heard = g->in_note = false;
+    g->noted = g->read = 0;
     g->state = 0;
     return true;
 }
@@ -95,9 +96,9 @@ static bool take_note(guard *g, char c) {
     if (c == ']') {
         g->in_note = false;
         if (g->note_n < sizeof g->note) {        // longer ones are dropped whole
-            memcpy(g->latest, g->note, g->note_n);
-            g->latest[g->note_n] = 0;
-            g->has_note = true;
+            char *to = g->notes[g->noted++ % GUARD_NOTES];
+            memcpy(to, g->note, g->note_n);
+            to[g->note_n] = 0;
         }
     } else if (g->note_n < sizeof g->note - 1) g->note[g->note_n++] = c;
     else g->note_n = sizeof g->note;
@@ -105,9 +106,9 @@ static bool take_note(guard *g, char c) {
 }
 
 bool guard_note(guard *g, char out[48]) {
-    if (!g->has_note) return false;
-    memcpy(out, g->latest, sizeof g->latest);
-    g->has_note = false;
+    if (g->noted - g->read > GUARD_NOTES) g->read = g->noted - GUARD_NOTES;
+    if (g->read == g->noted) return false;
+    memcpy(out, g->notes[g->read++ % GUARD_NOTES], sizeof g->note);
     return true;
 }
 
@@ -128,11 +129,11 @@ guard_event guard_poll(guard *g) {
         g->beat = now;
         if (take_note(g, buf[i])) continue;
         g->state = buf[i];
-        if (buf[i] != 'r') g->roll_since = 0;
+        if (buf[i] != 'r' && buf[i] != 'g') g->roll_since = 0;
         else if (!g->roll_since) g->roll_since = now;
     }
     if (now - g->beat > (g->heard ? GUARD_SILENCE : GUARD_STARTUP)) { guard_kill(g); return GUARD_FROZEN; }
-    if (g->roll_since && now - g->roll_since > GUARD_ROLL) { guard_kill(g); return GUARD_RUNAWAY; }
+    if (g->roll_since && now - g->roll_since > (g->state == 'g' ? GUARD_DRIFT : GUARD_ROLL)) { guard_kill(g); return GUARD_RUNAWAY; }
     return GUARD_OK;
 }
 

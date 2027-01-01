@@ -19,6 +19,15 @@ const set_range SET_RANGE[SET_COUNT] = {
     [SET_CATCH]       = {"catch",       0,   6,   2},     // tap when the ball stops on a button, 0 = off
     [SET_LEARN]       = {"learn",       0,   1,   0},     // favour buttons that are clicked often
     [SET_ACTIVE]      = {"active",      0,   1,   1},     // 0 = leave this app alone
+    [SET_CAGE]        = {"cage",        0,   1,   0},     // a roll stays inside the active window
+    [SET_SPIRAL]      = {"spiral",      0,   4,   0},     // times around the target before landing
+    [SET_HOLE]        = {"hole",        0,   4,   0},     // a tb_corner
+    [SET_BAND]        = {"band",        0,   1,   0},     // slingshot with Control and Option held
+    [SET_TRAIL]       = {"trail",       0,   1,   0},
+    [SET_IMPACT]      = {"impact",      0,   1,   0},     // sparks, ripple and thud
+    [SET_GRAVITY]     = {"gravity",     0,   2,   0},     // GRAVITY_...
+    [SET_PULL]        = {"pull",        0.0, 1.0, 0.4},   // how strong gravity is
+    [SET_NUDGE]       = {"nudge",       0.0, 1.0, 0.0},   // flick the laptop; how gently, 0 = off
 };
 
 settings settings_defaults(void) {
@@ -28,7 +37,7 @@ settings settings_defaults(void) {
 }
 
 bool settings_whole(int i) {
-    return i == SET_HAPTICS || i == SET_CATCH || i == SET_BALL || i == SET_GLOW || i == SET_LEARN || i == SET_ACTIVE;
+    return (i >= SET_ACTIVE && i <= SET_GRAVITY) || i == SET_HAPTICS || i == SET_CATCH || i == SET_BALL || i == SET_GLOW || i == SET_LEARN;
 }
 
 double settings_clamp(int i, double x) {

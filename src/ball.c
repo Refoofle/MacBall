@@ -30,7 +30,7 @@ void tb_shape(tb_ball *b, int kind, double bounce) {
 }
 
 void tb_init(tb_ball *b) { memset(b, 0, sizeof *b); tb_tune(b, 1, 0.5, 0.5); }
-void tb_stop(tb_ball *b) { b->rolling = b->aimed = false; b->vel = (tb_vec){0, 0}; }
+void tb_stop(tb_ball *b) { b->rolling = b->aimed = b->spinning = false; b->vel = (tb_vec){0, 0}; }
 
 static double dist(tb_vec a, tb_vec b) { return hypot(a.x - b.x, a.y - b.y); }
 
@@ -70,21 +70,35 @@ static void lock_end(tb_ball *b) {
     b->span = tb_landing(b, &b->end) ? dist(b->pos, b->end) : 0;
 }
 
-static bool launch(tb_ball *b, double t, tb_vec cursor) {
-    if (!measure(b, t, cursor, &b->vel, &b->flick)) return false;
+static void set_off(tb_ball *b, double t, tb_vec cursor) {
     double s = hypot(b->vel.x, b->vel.y), k = b->base_rub / b->base_drag;
     double brake = fmax(1, log1p(s / k) / b->base_drag / TB_LONG_ROLL);
     b->drag = b->base_drag * brake;
     b->rub = b->base_rub * brake;
-    b->flung = (tb_vec){b->vel.x / s, b->vel.y / s};
+    b->flung = s > 0 ? (tb_vec){b->vel.x / s, b->vel.y / s} : (tb_vec){0, 0};
     b->start = b->pos = b->last_post = cursor;
     b->t0 = b->t_last = t;
     b->sent_n = 0;
-    b->aimed = b->stepped = b->caught = false;
+    b->aimed = b->stepped = b->caught = b->spinning = b->holed = b->drifts = false;
     b->rolls++;
     remember_sent(b, cursor);
     b->rolling = true;
     lock_end(b);
+}
+
+static bool launch(tb_ball *b, double t, tb_vec cursor) {
+    if (!measure(b, t, cursor, &b->vel, &b->flick)) return false;
+    set_off(b, t, cursor);
+    return true;
+}
+
+bool tb_throw(tb_ball *b, double t, tb_vec cursor, tb_vec v) {
+    double s = hypot(v.x, v.y);
+    if (b->touching || !isfinite(t) || !isfinite(cursor.x) || !isfinite(cursor.y) || !isfinite(s) || s < 50) return false;
+    double cut = fmin(1, TB_MAX_SPEED / s);
+    b->vel = (tb_vec){v.x * cut, v.y * cut};
+    b->flick = 0;
+    set_off(b, t, cursor);
     return true;
 }
 
@@ -131,6 +145,31 @@ static bool confine(tb_vec from, tb_vec to, const tb_rect *s, int n, tb_vec *out
             if (dist(c, to) < best) { best = dist(c, to); *out = c; }
         }
     return best < INFINITY;
+}
+
+int tb_cage(const tb_rect *s, int n, tb_rect w, tb_vec p, tb_rect *out) {
+    int k = 0;
+    bool in = false;
+    for (int i = 0; i < n; i++) {
+        tb_rect r = {fmax(s[i].x0, w.x0), fmax(s[i].y0, w.y0), fmin(s[i].x1, w.x1), fmin(s[i].y1, w.y1)};
+        if (!(r.x1 - r.x0 >= 40 && r.y1 - r.y0 >= 40)) continue;
+        in |= inside(r, p);
+        out[k++] = r;
+    }
+    return in ? k : 0;
+}
+
+bool tb_drift(tb_ball *b, double t, tb_vec at, const tb_rect *screens, int n) {
+    double g = hypot(b->pull.x, b->pull.y);
+    if (b->touching || b->rolling || !isfinite(t) || !isfinite(at.x) || !isfinite(at.y) || !(g >= TB_HOLD) || !isfinite(g)) return false;
+    tb_vec want = {at.x + b->pull.x / g * 4, at.y + b->pull.y / g * 4}, got;
+    if (!confine(at, want, screens, n, &got)) return false;
+    if (hypot(got.x == want.x ? b->pull.x : 0, got.y == want.y ? b->pull.y : 0) < TB_HOLD) return false;
+    b->vel = (tb_vec){0, 0};
+    b->flick = 0;
+    set_off(b, t, at);
+    b->drifts = true;
+    return true;
 }
 
 // How far the ball still goes from speed s. Scaling both frictions by f divides this by f.
@@ -181,7 +220,7 @@ static bool spot_in(tb_rect r, tb_vec p, tb_vec *at) {
 
 bool tb_aim(tb_ball *b, const tb_button *r, int n, double pull) {
     double reach = tb_reach(b, pull), best = INFINITY;
-    if (reach <= 0 || b->stepped) return false;
+    if (reach <= 0 || b->stepped || b->spinning) return false;
     bool found = false;
     for (int i = 0; i < n; i++) {
         tb_vec at;
@@ -206,7 +245,7 @@ static double speed_for(const tb_ball *b, double d) {
 }
 
 bool tb_next(tb_ball *b, const tb_button *r, int n) {
-    if (!b->rolling) return false;
+    if (!b->rolling || b->spinning) return false;
     double best = b->stepped ? b->step_cost - 1 : INFINITY;     // a late answer may know a nearer one
     bool found = false;
     for (int i = 0; i < n; i++) {
@@ -288,12 +327,79 @@ static double steer(tb_ball *b, double dt) {
     return range(remaining(b, s) / away, 0.5, 2.5);
 }
 
+static bool post(tb_ball *b, tb_vec at, tb_vec *out) {
+    tb_vec p = {floor(at.x), floor(at.y)};
+    if (p.x == b->last_post.x && p.y == b->last_post.y) return false;
+    b->last_post = p;
+    remember_sent(b, p);
+    *out = p;
+    return true;
+}
+
+// Close to its target the ball can circle it like a coin in a funnel.
+static void start_spiral(tb_ball *b, double t) {
+    double x = b->pos.x - b->target.x, y = b->pos.y - b->target.y, r = hypot(x, y);
+    if (b->spiral <= 0 || r < 12 || r > fmin(70, 0.5 * b->span)) return;
+    b->spinning = true;
+    b->spin_t = t;
+    b->spin_r = r;
+    b->spin_a = atan2(y, x);
+    b->spin_way = x * b->vel.y - y * b->vel.x >= 0 ? 1 : -1;
+}
+
+static bool spin(tb_ball *b, double t, const tb_rect *screens, int n, tb_vec *out) {
+    double turns = range(b->spiral, 1, 4), u = (t - b->spin_t) / (0.25 + 0.3 * turns);
+    tb_vec at = b->target;
+    if (u < 1) {
+        double r = b->spin_r * (1 - u), a = b->spin_a + b->spin_way * 2 * M_PI * turns * pow(u, 1.3);
+        at.x += r * cos(a);
+        at.y += r * sin(a);
+    }
+    if (!confine(b->pos, at, screens, n, &at)) { tb_stop(b); return false; }
+    b->pos = at;
+    if (u >= 1) { tb_stop(b); b->caught = true; }
+    return post(b, at, out);
+}
+
+// The black hole: bends the ball towards its corner, and at the centre moves it to the opposite one.
+static void fall_in(tb_ball *b, double dt, const tb_rect *screens, int n) {
+    for (int i = 0; i < n; i++) {
+        tb_rect r = screens[i];
+        if (!inside(r, b->pos)) continue;
+        bool right = b->hole == TB_TOP_RIGHT || b->hole == TB_BOTTOM_RIGHT, low = b->hole == TB_BOTTOM_LEFT || b->hole == TB_BOTTOM_RIGHT;
+        if (r.x1 - r.x0 < 3 * TB_HOLE || r.y1 - r.y0 < 3 * TB_HOLE) return;       // no room for one
+        double x = (right ? r.x1 : r.x0) - b->pos.x, y = (low ? r.y1 : r.y0) - b->pos.y, d = hypot(x, y);
+        if (d > TB_HOLE) return;
+        double s = hypot(b->vel.x, b->vel.y);
+        if (d > 24) {                                   // stay clear of the very corner: macOS has shortcuts there
+            double mix = 1 - exp(-20 * (1 - d / TB_HOLE) * dt), want = fmax(s, 700);
+            b->vel.x += (x / d * want - b->vel.x) * mix;
+            b->vel.y += (y / d * want - b->vel.y) * mix;
+            return;
+        }
+        b->warp_from = b->pos;
+        b->pos = (tb_vec){right ? r.x0 + 40 : r.x1 - 40, low ? r.y0 + 40 : r.y1 - 40};
+        double cx = (r.x0 + r.x1) / 2 - b->pos.x, cy = (r.y0 + r.y1) / 2 - b->pos.y, c = hypot(cx, cy);
+        s = fmax(s, 900);
+        b->vel = (tb_vec){cx / c * s, cy / c * s};
+        b->holed = true;
+        b->stepped = false;
+        b->flick = 0;
+        b->warps++;
+        lock_end(b);
+        return;
+    }
+}
+
 bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
              const tb_rect *screens, int n, tb_vec *out) {
     if (!b->rolling) return false;
+    double g = hypot(b->pull.x, b->pull.y);
+    bool falls = g > 0 && isfinite(g);
+    b->drifts |= falls && g >= TB_HOLD;
     double dt = t - b->t_last;
     if (!allowed || button || b->touching || !isfinite(t) || dt < 0 || dt > 0.25 ||
-        t - b->t0 > TB_MAX_ROLL || !isfinite(cursor.x) || !isfinite(cursor.y)) {
+        t - b->t0 > (b->drifts ? TB_DRIFT : TB_MAX_ROLL) + (b->spinning ? TB_SPIRAL : 0) || !isfinite(cursor.x) || !isfinite(cursor.y)) {
         tb_stop(b);
         return false;
     }
@@ -308,16 +414,25 @@ bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
     }
     b->t_last = t;
 
-    double f = b->aimed ? steer(b, dt) : 1, drag = b->drag * f, rub = b->rub * f;
+    if (b->aimed && !b->spinning) start_spiral(b, t);
+    if (b->spinning) return spin(b, t, screens, n, out);
+    if (b->hole > TB_NO_HOLE && b->hole < TB_CORNERS && !b->holed && !b->aimed) fall_in(b, dt, screens, n);
+    if (falls && !b->aimed) {
+        b->vel.x += b->pull.x * dt;
+        b->vel.y += b->pull.y * dt;
+    }
+
+    double f = b->aimed ? steer(b, dt) : 1, drag = b->drag * f, rub = b->rub * f * (falls && !b->aimed ? 0.25 : 1);
 
     // Exact solution of  ds/dt = -drag*s - rub  over this step.
     double s = hypot(b->vel.x, b->vel.y), k = rub / drag;
-    if (!isfinite(s) || s < 1) {
+    if (!isfinite(s) || (s < 1 && (b->aimed || g < TB_HOLD))) {
         bool there = b->aimed && dist(b->pos, b->target) < 3;
         tb_stop(b);
         b->caught = there;
         return false;
     }
+    s = fmax(s, 1e-6);
     double left = log1p(s / k) / drag, tau = fmin(dt, left), e = exp(-drag * tau);
     double d = (s + k) / drag * (1 - e) - k * tau;
     double s2 = left <= dt ? 0 : (s + k) * e - k;
@@ -325,19 +440,24 @@ bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
     tb_vec want = {b->pos.x + dir.x * d, b->pos.y + dir.y * d}, got;
     if (!confine(b->pos, want, screens, n, &got)) { tb_stop(b); return false; }
     bool edge = got.x != want.x || got.y != want.y;
-    if (edge) { b->aimed = b->stepped = false; b->flick = 0; b->turns++; }
+    if (edge) { b->aimed = b->stepped = false; b->flick = 0; }
     bool there = b->aimed && dist(got, b->target) < 3;
     b->pos = got;
-    b->vel = (tb_vec){dir.x * s2 * (got.x == want.x ? 1 : -b->bounce), dir.y * s2 * (got.y == want.y ? 1 : -b->bounce)};
-    if (hypot(b->vel.x, b->vel.y) < 5) { tb_stop(b); b->caught = there; }
+    bool ex = got.x != want.x, ey = got.y != want.y;
+    double ix = ex ? fabs(dir.x * s2) : 0, iy = ey ? fabs(dir.y * s2) : 0;
+    double bx = ix > 60 ? b->bounce : 0, by = iy > 60 ? b->bounce : 0;      // too slow to bounce: comes to rest there
+    b->vel = (tb_vec){dir.x * s2 * (ex ? -bx : 1), dir.y * s2 * (ey ? -by : 1)};
+    if (ix > 60 || iy > 60) {
+        b->turns++;
+        b->hit_at = got;
+        b->hit_speed = hypot(ix, iy);
+        b->hit_dir = (tb_vec){ix > 60 ? (dir.x > 0 ? -1 : 1) : 0, iy > 60 ? (dir.y > 0 ? -1 : 1) : 0};
+    }
+    bool slides = falls && !there && hypot(ex ? 0 : b->pull.x, ey ? 0 : b->pull.y) >= TB_HOLD;
+    if (hypot(b->vel.x, b->vel.y) < 5 && !(slides && !b->aimed)) { tb_stop(b); b->caught = there; }
     else if (edge) lock_end(b);                     // it goes on in another direction
 
-    tb_vec p = {floor(got.x), floor(got.y)};
-    if (p.x == b->last_post.x && p.y == b->last_post.y) return false;
-    b->last_post = p;
-    remember_sent(b, p);
-    *out = p;
-    return true;
+    return post(b, got, out);
 }
 
 bool tb_tick(tb_ball *b, double t, tb_vec cursor, double spacing) {

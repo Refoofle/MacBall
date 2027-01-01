@@ -3,6 +3,8 @@
 #import <Cocoa/Cocoa.h>
 #include "ball.h"
 
+NSPanel *glass_panel(void);         // see-through, above everything, ignores the mouse
+
 @interface Glow : NSObject
 - (void)show:(tb_rect)button;      // in the same top-left coordinates the mover uses
 - (void)hide;

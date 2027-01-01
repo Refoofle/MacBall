@@ -9,6 +9,10 @@ typedef struct { tb_rect r; double fav; } tb_button;   // fav is 0-1: how often 
 typedef enum { TB_STANDARD, TB_BOWLING, TB_PINGPONG, TB_ICE, TB_KINDS } tb_kind;
 
 #define TB_MAX_ROLL   4.0      // seconds; a roll never lasts longer than this
+#define TB_SPIRAL     1.5      // seconds; the longest spiral, on top of that
+#define TB_DRIFT      20.0     // seconds; with gravity a roll may go on this long
+#define TB_HOLD       60.0     // pt/s^2; gravity weaker than this does not move a resting ball
+#define TB_HOLE       140.0    // points from a corner within which the black hole pulls
 #define TB_LONG_ROLL  3.6      // seconds; a slippery ball gets enough friction to stop by then
 #define TB_MAX_SPEED  6000.0   // points/second
 #define TB_AHEAD      240.0    // points; how far a small flick looks for the next button
@@ -22,6 +26,8 @@ typedef enum { TB_STANDARD, TB_BOWLING, TB_PINGPONG, TB_ICE, TB_KINDS } tb_kind;
 #define TB_HIST       32
 #define TB_FOUND_MAX  64
 #define TB_FOUND_AGE  0.5      // seconds; a button seen longer ago than this may have moved
+
+typedef enum { TB_NO_HOLE, TB_TOP_LEFT, TB_TOP_RIGHT, TB_BOTTOM_LEFT, TB_BOTTOM_RIGHT, TB_CORNERS } tb_corner;
 
 typedef struct { double t; tb_vec p; } tb_sample;
 
@@ -43,6 +49,14 @@ typedef struct {
     tb_rect goal;                       // the button that belongs to
     bool stepped; double step_cost;     // heading for the next button after a small flick
     bool caught;                        // the last roll ended on its button
+    // Extras, set directly by the mover.
+    tb_vec pull;                        // gravity in pt/s^2; zero for none
+    bool drifts;                        // gravity has worked on this roll, so it may last longer
+    int hole;                           // a tb_corner that swallows the ball and spits it out opposite
+    int spiral;                         // times around the target before landing on it
+    bool holed; unsigned warps; tb_vec warp_from;    // been through the hole this roll; how often ever
+    bool spinning; double spin_t, spin_r, spin_a, spin_way;
+    tb_vec hit_at, hit_dir; double hit_speed;        // the last edge: where, which way is off it, how hard
     unsigned turns;                     // counts edges hit, because each one changes where it is headed
     unsigned rolls;                     // counts launches, so a late search can be told apart
     tb_vec tick_at; double tick_path, tick_t; bool tick_ready;
@@ -57,6 +71,14 @@ void tb_stop(tb_ball *b);
 
 // One trackpad frame. Returns true when a lift has just set the ball rolling.
 bool tb_touch(tb_ball *b, double t, int contacts, tb_vec cursor, bool button, bool allowed);
+
+// Sets the ball going by something other than a flick: at vel, or from rest by b->pull alone.
+// tb_drift is false when it would not move, because the pull is weak or an edge is in the way.
+bool tb_throw(tb_ball *b, double t, tb_vec cursor, tb_vec vel);
+bool tb_drift(tb_ball *b, double t, tb_vec cursor, const tb_rect *screens, int n);
+
+// Window cage: cuts the screens down to the parts within the window. 0 if p is not in it.
+int tb_cage(const tb_rect *screens, int n, tb_rect window, tb_vec p, tb_rect *out);
 
 // One roll step. Returns true when the pointer should move to *out.
 bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
