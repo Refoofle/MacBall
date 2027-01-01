@@ -15,6 +15,10 @@ static bool flick(tb_ball *b, double *t, tb_vec *c, double vx, double vy, int fi
     }
     return tb_touch(b, *t, 0, *c, false, ok);
 }
+static bool aim(tb_ball *b, const tb_rect *r, int n, double pull) {
+    tb_button k[8]; for (int i = 0; i < n; i++) k[i] = (tb_button){r[i], 0};
+    return tb_aim(b, k, n, pull);
+}
 static double roll(tb_ball *b, double *t, tb_vec *c, const tb_rect *s, int n) {
     double t0 = *t; tb_vec p;
     while (b->rolling && *t - t0 < 10) { *t += .008; if (tb_step(b, *t, *c, false, true, s, n, &p)) *c = p; }
@@ -65,36 +69,36 @@ int main(void) {
             tb_vec stop; if (!tb_landing(&b, &stop)) continue;
             tb_rect r = {stop.x + dx - 15, stop.y + dy - 10, stop.x + dx + 15, stop.y + dy + 10};
             if (r.x1 > 1490) continue;
-            bool close = tb_aim(&b, &r, 1, 1); double s0 = t;
+            bool close = aim(&b, &r, 1, 1); double s0 = t;
             roll(&b, &t, &c, ONE, 1); worst = fmax(worst, t - s0);
             if (close) { near++; hit += c.x >= r.x0 && c.x < r.x1 && c.y >= r.y0 && c.y < r.y1; }
             else OK(hypot(c.x - stop.x, c.y - stop.y) < 5);                                // out of reach: untouched
         }
     printf("button magnet: %d of %d reachable buttons hit, longest roll %.2f s\n", hit, near, worst);
     OK(near > 200 && hit == near && worst < TB_MAX_ROLL);
-    { tb_rect r[] = {{0, 0, 30, 20}, {NAN, 0, 1, 1}, {5, 5, 5, 5}}; NEW(100, 500); OK(!tb_aim(&b, r, 3, 1));      // not rolling
+    { tb_rect r[] = {{0, 0, 30, 20}, {NAN, 0, 1, 1}, {5, 5, 5, 5}}; NEW(100, 500); OK(!aim(&b, r, 3, 1));      // not rolling
       flick(&b, &t, &c, 1500, 0, 1, false, true); tb_vec s; OK(tb_landing(&b, &s));
-      tb_rect on = {s.x - 15, s.y - 10, s.x + 15, s.y + 10}; OK(!tb_aim(&b, &on, 1, 0) && !b.aimed); OK(!tb_aim(&b, &on, 1, NAN));   // off
-      OK(tb_aim(&b, &on, 1, 1)); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling && !b.aimed); }                  // finger still wins
+      tb_rect on = {s.x - 15, s.y - 10, s.x + 15, s.y + 10}; OK(!aim(&b, &on, 1, 0) && !b.aimed); OK(!aim(&b, &on, 1, NAN));   // off
+      OK(aim(&b, &on, 1, 1)); tb_touch(&b, t, 1, c, false, true); OK(!b.rolling && !b.aimed); }                  // finger still wins
 
     // The reach is fixed at lift-off, the same as foreseen just before it, and a late answer still lands.
     for (int k = 0; k < 2; k++) for (int v = 800; v <= 2400; v += 400) {
         NEW(100, 500); tb_tune(&b, 1, k / 2.0, 1); tb_vec e; double early;
         for (int i = 0; i < 12; i++) { tb_touch(&b, t, 1, c, false, true); t += .008; c.x += v * .008; }
-        OK(tb_foresee(&b, t, c, 1, &e, &early)); OK(!tb_foresee(&b, t, c, 0, &e, &early));
-        OK(tb_foresee(&b, t, c, 1, &e, &early)); OK(tb_touch(&b, t, 0, c, false, true));
+        tb_ball up; OK(tb_foresee(&b, t, c, &up)); OK(tb_reach(&up, 0) == 0); e = up.end; early = tb_reach(&up, 1);
+        OK(tb_touch(&b, t, 0, c, false, true));
         OK(fabs(tb_reach(&b, 1) - early) < .01 && hypot(b.end.x - e.x, b.end.y - e.y) < .01);
         for (int i = 0; i < 15; i++) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; }
         OK(b.rolling && fabs(tb_reach(&b, 1) - early) < .01);
         tb_rect r = {e.x + early * .6 - 1, 490, e.x + early * .6 + 40, 510};
-        if (tb_aim(&b, &r, 1, 1)) { roll(&b, &t, &c, ONE, 1); OK(c.x >= r.x0 && c.x < r.x1); }
+        if (aim(&b, &r, 1, 1)) { roll(&b, &t, &c, ONE, 1); OK(c.x >= r.x0 && c.x < r.x1); }
         else printf("too late for a button %.0f pt past the end (roll %d, %d pt/s)\n", early * .6, k, v);
     }
-    { NEW(100, 500); tb_vec e; double reach; tb_touch(&b, t, 1, c, false, true); OK(!tb_foresee(&b, t, c, 1, &e, &reach));   // still
-      for (int i = 0; i < 12; i++) { tb_touch(&b, t, 2, c, false, true); t += .008; c.x += 12; } OK(!tb_foresee(&b, t, c, 1, &e, &reach)); }  // scroll
-    { static tb_found f; tb_rect out[TB_FOUND_MAX], r = {0, 0, 9, 9};
+    { NEW(100, 500); tb_ball up; tb_touch(&b, t, 1, c, false, true); OK(!tb_foresee(&b, t, c, &up));   // still
+      for (int i = 0; i < 12; i++) { tb_touch(&b, t, 2, c, false, true); t += .008; c.x += 12; } OK(!tb_foresee(&b, t, c, &up)); }  // scroll
+    { static tb_found f; tb_button out[TB_FOUND_MAX], r = {{0, 0, 9, 9}, 0};
       tb_found_add(&f, 1, &r, 1); tb_found_add(&f, 1.4, &r, 1); OK(f.n == 1 && tb_found_fresh(&f, 1.8, out) == 1 && tb_found_fresh(&f, 2, out) == 0);
-      for (int i = 0; i < 200; i++) { r.x0 = -i - 1; tb_found_add(&f, 3 + i / 1e3, &r, 1); }
+      for (int i = 0; i < 200; i++) { r.r.x0 = -i - 1; tb_found_add(&f, 3 + i / 1e3, &r, 1); }
       OK(f.n == TB_FOUND_MAX && tb_found_fresh(&f, 3.2, out) == TB_FOUND_MAX); }
 
 #define ROLLING() NEW(100, 500); flick(&b, &t, &c, 1500, 0, 1, false, true); \
@@ -120,12 +124,54 @@ int main(void) {
     NEW(1200, 500); tb_tune(&b, 1, 1, .5); flick(&b, &t, &c, 1500, 0, 1, false, true); roll(&b, &t, &c, TWO, 2); OK(c.x > 1600);
     NEW(1200, 950); tb_tune(&b, 1, 1, .5); flick(&b, &t, &c, 1500, 0, 1, false, true); roll(&b, &t, &c, TWO, 2); OK(c.x == 1499);
 
+    // Bounce: comes back from the edge, still ends in time, and passes to a second display as before.
+    NEW(1200, 500); tb_shape(&b, TB_STANDARD, 1); flick(&b, &t, &c, 2500, 0, 1, false, true); { unsigned k = b.turns; roll(&b, &t, &c, ONE, 1); OK(b.turns == k + 1 && c.x < 1400 && fabs(c.y - 500) < 1); }
+    NEW(1200, 500); tb_tune(&b, 1, 1, .5); tb_shape(&b, TB_STANDARD, 1); flick(&b, &t, &c, 1500, 0, 1, false, true); roll(&b, &t, &c, TWO, 2); OK(c.x > 1600);
+
+    // Kinds of ball: all stop by themselves in time, at any speed and roll length, and differ.
+    { const char *name[] = {"standard", "bowling", "ping pong", "ice"}; double gone[TB_KINDS];
+      for (int k = 0; k < TB_KINDS; k++) {
+        for (int l = 0; l <= 2; l++) for (int v = 300; v <= 6000; v += 300) {
+            NEW(0, 500); tb_tune(&b, 2, l / 2.0, 1); tb_shape(&b, k, 1); flick(&b, &t, &c, v, 0, 1, false, true);
+            tb_rect wide = {0, 0, 90000, 1000}; double s = roll(&b, &t, &c, &wide, 1); OK(s < TB_MAX_ROLL - .1);
+        }
+        NEW(0, 500); tb_shape(&b, k, 0); flick(&b, &t, &c, 1200, 0, 1, false, true); double x = c.x; tb_rect wide = {0, 0, 90000, 1000}; double s = roll(&b, &t, &c, &wide, 1);
+        gone[k] = c.x - x; printf("%-9s: a 1200 pt/s flick rolls %.0f pt in %.2f s\n", name[k], gone[k], s);
+      }
+      OK(gone[TB_ICE] > gone[TB_STANDARD] * 1.5); OK(fabs(gone[TB_BOWLING] - gone[TB_STANDARD]) > 20 && fabs(gone[TB_PINGPONG] - gone[TB_STANDARD]) > 20); }
+
+    // Next button: a small flick from any button in a toolbar lands on its neighbour, each way, for every ball.
+    { int all = 0, right = 0;
+      for (int k = 0; k < TB_KINDS; k++) for (int l = 0; l <= 2; l++) for (int late = 0; late <= 10; late += 5) for (int gap = 34; gap <= 130; gap += 32) for (int way = -1; way <= 1; way += 2) for (int v = 300; v <= 700; v += 200) {
+        NEW(600, 500); tb_tune(&b, 1, l / 2.0, 1); tb_shape(&b, k, 0); flick(&b, &t, &c, way * v, v * .2, 1, false, true); OK(tb_small(&b, 1) && !tb_small(&b, 0));
+        tb_button bar[7]; for (int i = 0; i < 7; i++) { double x = c.x + (i - 3) * gap; bar[i] = (tb_button){{x - 14, c.y - 14, x + 14, c.y + 14}, 0}; }
+        for (int i = 0; i < late && b.rolling; i++) { t += .008; if (tb_step(&b, t, c, false, true, ONE, 1, &p)) c = p; }
+        double on = bar[3 + way].r.x0; if (!b.rolling || (way > 0 ? c.x > on : c.x < on + 28)) continue;     // over before the answer came
+        all++; if (!tb_next(&b, bar, 7)) continue;
+        roll(&b, &t, &c, ONE, 1); right += b.caught && c.x >= on && c.x < on + 28 && fabs(c.y - (bar[0].r.y0 + 14)) <= 14;
+      }
+      printf("next button: %d of %d small flicks landed on the neighbour\n", right, all); OK(all > 300 && right == all); }
+    NEW(600, 500); flick(&b, &t, &c, 500, 0, 1, false, true); { tb_button back = {{500, 490, 530, 510}, 0}, up = {{c.x - 10, 300, c.x + 10, 420}, 0}, far = {{c.x + 300, 490, c.x + 330, 510}, 0}, under = {{c.x - 20, 490, c.x + 20, 510}, 0};
+      OK(!tb_next(&b, &back, 1) && !tb_next(&b, &up, 1) && !tb_next(&b, &far, 1) && !tb_next(&b, &under, 1) && !b.aimed); }
+    NEW(600, 500); flick(&b, &t, &c, 2500, 0, 1, false, true); OK(!tb_small(&b, 1));
+
+    // Learned targets: of two, the often clicked one wins when only a little further; out of reach stays out of reach.
+    for (int fav = 0; fav < 2; fav++) { NEW(100, 500); flick(&b, &t, &c, 1500, 0, 1, false, true); double x = b.end.x;
+      tb_button two[] = {{{x - 60, 490, x - 20, 510}, 0}, {{x + 28, 490, x + 60, 510}, fav * .8}}; OK(tb_aim(&b, two, 2, 1)); OK((b.goal.x0 > x) == fav);
+      NEW(100, 500); flick(&b, &t, &c, 1500, 0, 1, false, true); tb_button off = {{x + 200, 490, x + 230, 510}, 1}; OK(!tb_aim(&b, &off, 1, 1)); }
+
+    // Places to look: in order, within reach, and only ahead when asked.
+    { static tb_vec s[TB_SPOTS_MAX]; tb_vec o = {50, 60}; int n = tb_spots_around(o, 114, s); double last = 0; OK(n > 150 && n <= TB_SPOTS_MAX);
+      for (int i = 0; i < n; i++) { double d = hypot(s[i].x - 50, s[i].y - 60); OK(d <= 114.01 && d >= last - .01); last = d; }
+      n = tb_spots_ahead(o, (tb_vec){0, -1}, s); OK(n > 50 && n <= TB_SPOTS_MAX); for (int i = 0; i < n; i++) OK(s[i].y < 60 && hypot(s[i].x - 50, s[i].y - 60) <= TB_AHEAD + .01);
+      OK(tb_spots_around(o, 1e9, s) == TB_SPOTS_MAX && tb_spots_around(o, NAN, s) <= 1); }
+
     // Two million random inputs, including garbage.
     srand(1); tb_init(&b); t = 1; c = (tb_vec){700, 500}; double since = 0; long posts = 0;
     for (long i = 0; i < 2000000; i++) {
         t += rand() % 500 ? .008 : rand() % 3 - 1;
         bool btn = rand() % 200 == 0, ok = rand() % 300 != 0;
-        if (rand() % 4000 == 0) tb_tune(&b, rand() % 5, rand() % 5 / 2.0 - .5, rand() % 7 == 0 ? NAN : rand() % 3 / 2.0);
+        if (rand() % 4000 == 0) tb_tune(&b, rand() % 5, rand() % 5 / 2.0 - .5, rand() % 7 == 0 ? NAN : rand() % 3 / 2.0), tb_shape(&b, rand() % 6 - 1, rand() % 5 ? rand() % 3 / 2.0 : NAN);
         tb_vec r = c;
         if (rand() % 5000 == 0) r.x = rand() % 2 ? NAN : INFINITY;
         if (i / 14 % 6 == 0) {
@@ -135,7 +181,7 @@ int main(void) {
             OK(!b.rolling);
         } else {
             if (b.touching) tb_touch(&b, t, 0, r, btn, ok);
-            if (rand() % 20 == 0) { tb_rect r[2]; for (int k = 0; k < 2; k++) { double x = rand() % 3600 - 100, y = rand() % 1300 - 250; r[k] = (tb_rect){x, y, rand() % 50 ? x + rand() % 80 : NAN, y + rand() % 40}; } tb_aim(&b, r, 2, rand() % 4 / 2.0); }
+            if (rand() % 20 == 0) { tb_rect r[2]; for (int k = 0; k < 2; k++) { double x = rand() % 3600 - 100, y = rand() % 1300 - 250; r[k] = (tb_rect){x, y, rand() % 50 ? x + rand() % 80 : NAN, y + rand() % 40}; } aim(&b, r, 2, rand() % 4 / 2.0); if (rand() % 2) { tb_button q[2] = {{r[0], 1}, {r[1], NAN}}; tb_next(&b, q, 2); } }
             bool was = b.rolling;
             bool post = tb_step(&b, t, r, btn, ok, TWO, 2, &p);
             if (post) {

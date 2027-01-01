@@ -12,6 +12,13 @@ const set_range SET_RANGE[SET_COUNT] = {
     [SET_VOLUME]      = {"volume",      0.0, 1.0, 0.4},   // 0 = off
     [SET_PITCH]       = {"pitch",       0.0, 1.0, 0.5},
     [SET_MAGNET]      = {"magnet",      0.0, 1.0, 0.0},   // 0 = off
+    [SET_BALL]        = {"ball",        0,   3,   0},     // a tb_kind
+    [SET_BOUNCE]      = {"bounce",      0.0, 1.0, 0.0},   // 0 = slide along screen edges
+    [SET_NEXT]        = {"next",        0.0, 1.0, 0.0},   // 0 = off; how strong a "small flick" may be
+    [SET_GLOW]        = {"glow",        0,   1,   1},     // show the button the ball is heading for
+    [SET_CATCH]       = {"catch",       0,   6,   2},     // tap when the ball stops on a button, 0 = off
+    [SET_LEARN]       = {"learn",       0,   1,   0},     // favour buttons that are clicked often
+    [SET_ACTIVE]      = {"active",      0,   1,   1},     // 0 = leave this app alone
 };
 
 settings settings_defaults(void) {
@@ -20,10 +27,14 @@ settings settings_defaults(void) {
     return s;
 }
 
+bool settings_whole(int i) {
+    return i == SET_HAPTICS || i == SET_CATCH || i == SET_BALL || i == SET_GLOW || i == SET_LEARN || i == SET_ACTIVE;
+}
+
 double settings_clamp(int i, double x) {
     if (!isfinite(x)) return SET_RANGE[i].def;
     x = fmin(fmax(x, SET_RANGE[i].min), SET_RANGE[i].max);
-    return i == SET_HAPTICS ? round(x) : x;
+    return settings_whole(i) ? round(x) : x;
 }
 
 // Whole thousandths, so number formatting never depends on the system language.

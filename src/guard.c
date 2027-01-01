@@ -78,7 +78,7 @@ bool guard_start(guard *g, const char *path, const char *arg) {
     g->pid = pid;
     g->started = g->beat = guard_now();
     g->roll_since = 0;
-    g->heard = false;
+    g->heard = g->in_note = g->has_note = false;
     g->state = 0;
     return true;
 }
@@ -86,6 +86,29 @@ bool guard_start(guard *g, const char *path, const char *arg) {
 bool guard_send(guard *g, const char *line) {
     size_t n = strlen(line);                 // short lines go through a pipe whole or not at all
     return g->to >= 0 && write(g->to, line, n) == (ssize_t)n;
+}
+
+// True when c belongs to a note and is not a heartbeat.
+static bool take_note(guard *g, char c) {
+    if (c == '[') { g->in_note = true; g->note_n = 0; return true; }
+    if (!g->in_note) return false;
+    if (c == ']') {
+        g->in_note = false;
+        if (g->note_n < sizeof g->note) {        // longer ones are dropped whole
+            memcpy(g->latest, g->note, g->note_n);
+            g->latest[g->note_n] = 0;
+            g->has_note = true;
+        }
+    } else if (g->note_n < sizeof g->note - 1) g->note[g->note_n++] = c;
+    else g->note_n = sizeof g->note;
+    return true;
+}
+
+bool guard_note(guard *g, char out[48]) {
+    if (!g->has_note) return false;
+    memcpy(out, g->latest, sizeof g->latest);
+    g->has_note = false;
+    return true;
 }
 
 guard_event guard_poll(guard *g) {
@@ -103,6 +126,7 @@ guard_event guard_poll(guard *g) {
     for (ssize_t i = 0; i < n; i++) {
         g->heard = true;
         g->beat = now;
+        if (take_note(g, buf[i])) continue;
         g->state = buf[i];
         if (buf[i] != 'r') g->roll_since = 0;
         else if (!g->roll_since) g->roll_since = now;

@@ -6,6 +6,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #import <mach-o/dyld.h>
+#import "glow.h"
 #import "guard.h"
 #import "mover.h"
 #import "settings.h"
@@ -27,7 +28,12 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     NSStatusItem *_item;
     guard _guard;
     BOOL _wanted, _shortcutReady, _paused, _unsent;
-    settings _settings;
+    settings _settings;                        // for all apps
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *_apps;    // what single apps change
+    NSString *_front;                          // the app in front, other than this one
+    BOOL _selfInFront;
+    Glow *_glow;
+    dispatch_source_t _ear;                    // hears the mover at once instead of at the next tick
     SettingsWindow *_window;
     double _lastToggle, _lastTrustCheck;
     EventHotKeyRef _hotKey;
@@ -47,6 +53,11 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
         id saved = [NSUserDefaults.standardUserDefaults objectForKey:@(SET_RANGE[i].key)];
         if ([saved isKindOfClass:NSNumber.class]) _settings.v[i] = settings_clamp(i, [saved doubleValue]);
     }
+    _apps = [NSMutableDictionary dictionary];
+    NSDictionary *savedApps = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"apps"];
+    for (NSString *app in savedApps)
+        if ([savedApps[app] isKindOfClass:NSDictionary.class]) _apps[app] = savedApps[app];
+    _glow = [Glow new];
     _busy = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                         reason:@"Watching over the trackball"];
 
@@ -67,6 +78,9 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     [ws addObserver:self selector:@selector(pause) name:NSWorkspaceSessionDidResignActiveNotification object:nil];
     [ws addObserver:self selector:@selector(resume) name:NSWorkspaceDidWakeNotification object:nil];
     [ws addObserver:self selector:@selector(resume) name:NSWorkspaceSessionDidBecomeActiveNotification object:nil];
+
+    [ws addObserver:self selector:@selector(appInFront:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+    [self inFront:NSWorkspace.sharedWorkspace.frontmostApplication];
 
     // Runs on the main thread on purpose: if this process ever hangs, the pings stop
     // and the mover stops rolling by itself.
@@ -117,8 +131,25 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     if (_wanted && !_paused && _guard.pid <= 0 && AXIsProcessTrusted() && guard_start(&_guard, _path, "--mover")) {
         guard_send(&_guard, ".\n");
         [self sendSettings];
+        [self listen];
     }
     [self showState];
+}
+
+// Its own copy of the pipe, so the guard can close its end at any time.
+- (void)listen {
+    if (_ear) dispatch_source_cancel(_ear);
+    int fd = fcntl(_guard.from, F_DUPFD_CLOEXEC, 0);
+    if (fd < 0) return;                        // the glow then only follows the ticks
+    pid_t pid = _guard.pid;
+    dispatch_source_t ear = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(ear, ^{
+        if (self->_guard.pid == pid) [self watch];
+        if (self->_guard.pid != pid) dispatch_source_cancel(ear);
+    });
+    dispatch_source_set_cancel_handler(ear, ^{ close(fd); });
+    _ear = ear;
+    dispatch_resume(ear);
 }
 
 - (void)pause { _paused = YES; guard_kill(&_guard); }
@@ -134,19 +165,29 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 - (void)tick {
     guard_send(&_guard, ".\n");
     if (_unsent) [self sendSettings];
-    switch (guard_poll(&_guard)) {
-        case GUARD_FROZEN:  [self stoppedBecause:@"it stopped responding"]; break;
-        case GUARD_RUNAWAY: [self stoppedBecause:@"the ball would not stop rolling"]; break;
-        case GUARD_EXITED:  [self stoppedBecause:@"it quit unexpectedly"]; break;
-        case GUARD_OK: case GUARD_IDLE: break;
-    }
+    [self watch];
     double now = guard_now();
     if (_wanted && !_paused && now - _lastTrustCheck > 1) {
         _lastTrustCheck = now;
         if (!AXIsProcessTrusted()) guard_kill(&_guard);
         else if (_guard.pid <= 0) [self startMover];
     }
+    if (_guard.pid <= 0) [_glow hide];
     [self showState];
+}
+
+- (void)watch {
+    switch (guard_poll(&_guard)) {
+        case GUARD_FROZEN:  [self stoppedBecause:@"it stopped responding"]; break;
+        case GUARD_RUNAWAY: [self stoppedBecause:@"the ball would not stop rolling"]; break;
+        case GUARD_EXITED:  [self stoppedBecause:@"it quit unexpectedly"]; break;
+        case GUARD_OK: case GUARD_IDLE: break;
+    }
+    char note[48];
+    long x0, y0, x1, y1;
+    if (!guard_note(&_guard, note)) return;
+    if (sscanf(note, "g %ld %ld %ld %ld", &x0, &y0, &x1, &y1) == 4) [_glow show:(tb_rect){x0, y0, x1, y1}];
+    else [_glow hide];
 }
 
 - (void)stoppedBecause:(NSString *)why {
@@ -180,32 +221,91 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
 }
 
 - (void)sendSettings {
-    char line[128];
-    if (_guard.pid > 0) _unsent = !(settings_encode(&_settings, line, sizeof line) && guard_send(&_guard, line));
+    char line[192];
+    settings now;
+    for (int i = 0; i < SET_COUNT; i++) now.v[i] = [self setting:i app:[self current]];
+    if (_guard.pid > 0) _unsent = !(settings_encode(&now, line, sizeof line) && guard_send(&_guard, line));
 }
 
-- (double)setting:(int)which { return _settings.v[which]; }
+// ── settings of single apps ──
 
-- (void)change:(int)which to:(double)value {
-    _settings.v[which] = settings_clamp(which, value);
-    [NSUserDefaults.standardUserDefaults setDouble:_settings.v[which] forKey:@(SET_RANGE[which].key)];
+- (void)appInFront:(NSNotification *)note { [self inFront:note.userInfo[NSWorkspaceApplicationKey]]; }
+
+- (void)inFront:(NSRunningApplication *)app {
+    _selfInFront = app.processIdentifier == getpid();
+    if (!_selfInFront) _front = app.bundleIdentifier;
+    [self sendSettings];
+}
+
+// Whose settings count now. In the settings window that is the app being set up, to try it out.
+- (NSString *)current { return !_selfInFront ? _front : _window.visible ? _window.app : nil; }
+
+- (BOOL)isOwn:(int)which app:(NSString *)app {
+    return app && [_apps[app][@(SET_RANGE[which].key)] isKindOfClass:NSNumber.class];
+}
+
+- (double)setting:(int)which app:(NSString *)app {
+    return [self isOwn:which app:app] ? settings_clamp(which, _apps[app][@(SET_RANGE[which].key)].doubleValue) : _settings.v[which];
+}
+
+- (void)change:(int)which to:(double)value app:(NSString *)app {
+    value = settings_clamp(which, value);
+    NSString *key = @(SET_RANGE[which].key);
+    if (app) {
+        NSMutableDictionary *own = [_apps[app] mutableCopy] ?: [NSMutableDictionary dictionary];
+        own[key] = @(value);
+        _apps[app] = own;
+        [self saveApps];
+    } else {
+        _settings.v[which] = value;
+        [NSUserDefaults.standardUserDefaults setDouble:value forKey:key];
+    }
     [self sendSettings];
     if (which == SET_HAPTICS || which == SET_VOLUME || which == SET_PITCH) guard_send(&_guard, "P\n");
 }
 
-- (void)resetSettings {
+- (void)saveApps { [NSUserDefaults.standardUserDefaults setObject:_apps forKey:@"apps"]; }
+
+- (NSArray<NSString *> *)appsWithSettings {
+    return [_apps.allKeys sortedArrayUsingComparator:^(NSString *a, NSString *b) {
+        return [app_name(a) localizedCaseInsensitiveCompare:app_name(b)];
+    }];
+}
+
+- (void)addApp:(NSString *)app {
+    if (_apps[app]) return;
+    _apps[app] = @{};
+    [self saveApps];
+}
+
+- (void)resetApp:(NSString *)app {
+    if (app) {
+        [_apps removeObjectForKey:app];
+        [self saveApps];
+        [self sendSettings];
+        return;
+    }
     settings d = settings_defaults();
-    for (int i = 0; i < SET_COUNT; i++) [self change:i to:d.v[i]];
+    for (int i = 0; i < SET_COUNT; i++) [self change:i to:d.v[i] app:nil];
+}
+
+- (void)settingsWindowChanged { [self sendSettings]; }
+
+- (void)forgetButtons {
+    if (_guard.pid <= 0 || !guard_send(&_guard, "F\n")) [NSUserDefaults.standardUserDefaults removeObjectForKey:@"learned"];
 }
 
 - (void)openPermission {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
 }
 
-- (void)openSettings {
+- (void)openSettings { [self openSettingsFor:nil]; }
+- (void)openFrontSettings { [self openSettingsFor:_front]; }
+
+- (void)openSettingsFor:(NSString *)app {
     if (!_window) _window = [[SettingsWindow alloc] initWithOwner:self shortcut:kShortcut];
     [self showState];
-    [_window show];
+    [_window showApp:app];
 }
 
 - (NSMenuItem *)add:(NSString *)title action:(SEL)action to:(NSMenu *)menu {
@@ -221,6 +321,7 @@ static OSStatus shortcut_pressed(EventHandlerCallRef next, EventRef event, void 
     [self add:[NSString stringWithFormat:@"%@    %@", _wanted ? @"Turn Off" : @"Turn On", kShortcut] action:@selector(toggle) to:menu];
     [menu addItem:NSMenuItem.separatorItem];
     [self add:@"Settings…" action:@selector(openSettings) to:menu];
+    if (_front) [self add:[NSString stringWithFormat:@"Settings for %@…", app_name(_front)] action:@selector(openFrontSettings) to:menu];
     [self add:@"Quit Trackball" action:@selector(quit) to:menu];
 }
 

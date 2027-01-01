@@ -18,6 +18,9 @@ typedef struct {
     double started, beat, roll_since;
     bool heard;
     char state;              // last heartbeat: i idle, r rolling, n no trackpad, x unknown format
+    char note[48], latest[48];   // text the mover sends between brackets, and the last full one
+    size_t note_n;
+    bool in_note, has_note;
 } guard;
 
 double guard_now(void);      // seconds; stands still while the Mac sleeps
@@ -26,6 +29,7 @@ bool guard_start(guard *g, const char *path, const char *arg);
 void guard_kill(guard *g);   // immediate and unconditional
 bool guard_send(guard *g, const char *line); // never blocks; false if it could not be sent
 guard_event guard_poll(guard *g);
+bool guard_note(guard *g, char out[48]);     // the newest note since the last call, if any
 
 // Called by the mover: exit at once if the guard disappears.
 void guard_follow_parent(void);

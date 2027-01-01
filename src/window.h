@@ -1,15 +1,25 @@
 #import <Cocoa/Cocoa.h>
 
+// An app is named by its bundle identifier; nil stands for all apps.
 @protocol SettingsWindowOwner <NSObject>
-- (double)setting:(int)which;
-- (void)change:(int)which to:(double)value;
-- (void)resetSettings;
+- (double)setting:(int)which app:(NSString *)app;
+- (BOOL)isOwn:(int)which app:(NSString *)app;           // set for this app itself, not taken from all apps
+- (void)change:(int)which to:(double)value app:(NSString *)app;
+- (void)resetApp:(NSString *)app;
+- (NSArray<NSString *> *)appsWithSettings;
+- (void)addApp:(NSString *)app;
+- (void)forgetButtons;
+- (void)settingsWindowChanged;                          // another app chosen, or the window closed
 - (void)toggle;
 - (void)openPermission;
 @end
 
-@interface SettingsWindow : NSObject
+NSString *app_name(NSString *app);
+
+@interface SettingsWindow : NSObject <NSWindowDelegate>
+@property (nonatomic, readonly) NSString *app;          // whose settings are on screen
+@property (nonatomic, readonly) BOOL visible;
 - (instancetype)initWithOwner:(id<SettingsWindowOwner>)owner shortcut:(NSString *)shortcut;
-- (void)show;
+- (void)showApp:(NSString *)app;
 - (void)showState:(NSString *)text on:(BOOL)on needsPermission:(BOOL)needs;
 @end

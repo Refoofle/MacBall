@@ -13,6 +13,8 @@ static int fails;
 static int mover(const char *how) {
     alarm(30);                                               // never outlive a broken test
     if (!strcmp(how, "crash")) kill(getpid(), SIGKILL);
+    if (!strcmp(how, "notes")) for (;;) {
+        const char *s = "i[g 1 -2 3 4]i[this one is far too long to be a note and is dropped whole]r[g -5 6 7 8]"; ssize_t r = write(1, s, strlen(s)); (void)r; usleep(100000); }
     if (!strcmp(how, "mute")) for (;;) pause();
     for (int i = 0;; i++) {
         if (!strcmp(how, "freeze") && i == 5) for (;;) pause();
@@ -43,6 +45,10 @@ int main(int argc, char **argv) {
         s = until(&g, T[i].e, 9); OK(s < T[i].max); OK(gone(p)); OK(guard_poll(&g) == GUARD_IDLE);
         printf("%-8s released after %.1f s\n", T[i].how, s);
     }
+    char note[48] = "";                                       // text between the heartbeats
+    OK(guard_start(&g, argv[0], "notes")); OK(!guard_note(&g, note)); usleep(350000); OK(guard_poll(&g) == GUARD_OK);
+    OK(g.state == 'r' && g.roll_since > 0); OK(guard_note(&g, note) && !strcmp(note, "g -5 6 7 8")); OK(!guard_note(&g, note)); guard_kill(&g);
+
     const char *any[] = {"good", "spin", "stubborn"};        // the shortcut path
     for (int i = 0; i < 3; i++) {
         OK(guard_start(&g, argv[0], any[i])); p = g.pid; usleep(i == 1 ? 700000 : 300000);

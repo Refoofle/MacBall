@@ -1,5 +1,6 @@
 #include "ball.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static double range(double x, double lo, double hi) { return x >= lo ? fmin(x, hi) : lo; }   // NaN gives lo
@@ -7,9 +8,25 @@ static double range(double x, double lo, double hi) { return x >= lo ? fmin(x, h
 void tb_tune(tb_ball *b, double speed, double roll, double sensitivity) {
     roll = range(roll, 0, 1);
     b->gain = range(speed, 0.5, 2);
-    b->drag = 6 * pow(0.2, roll);                       // 6 .. 1.2
-    b->rub = 600 * pow(0.25, roll);                     // 600 .. 150
+    b->drag = b->base_drag = 6 * pow(0.2, roll);        // 6 .. 1.2
+    b->rub = b->base_rub = 600 * pow(0.25, roll);       // 600 .. 150
     b->min_launch = 600 * pow(1.0 / 6, range(sensitivity, 0, 1));   // 600 .. 100
+}
+
+// Rolling friction keeps a heavy ball going steadily and then stops it; air slows a light one at once.
+static const struct { double gain, drag, rub, bounce; } KIND[TB_KINDS] = {
+    [TB_STANDARD] = {1,    1,    1,   0.8},
+    [TB_BOWLING]  = {0.8,  0.35, 1.6, 0.4},
+    [TB_PINGPONG] = {1.35, 2.5,  0.3, 0.95},
+    [TB_ICE]      = {1,    0.4,  0.4, 0.8},
+};
+
+void tb_shape(tb_ball *b, int kind, double bounce) {
+    if (kind < 0 || kind >= TB_KINDS) kind = TB_STANDARD;
+    b->gain *= KIND[kind].gain;
+    b->drag = b->base_drag *= KIND[kind].drag;
+    b->rub = b->base_rub *= KIND[kind].rub;
+    b->bounce = range(bounce, 0, 1) * KIND[kind].bounce;
 }
 
 void tb_init(tb_ball *b) { memset(b, 0, sizeof *b); tb_tune(b, 1, 0.5, 0.5); }
@@ -26,7 +43,7 @@ static bool was_sent(const tb_ball *b, tb_vec p) {
 }
 
 // The speed the ball gets if the finger lifts now. False when that is not a flick.
-static bool measure(const tb_ball *b, double t, tb_vec cursor, tb_vec *out) {
+static bool measure(const tb_ball *b, double t, tb_vec cursor, tb_vec *out, double *finger) {
     if (dist(cursor, b->gesture_start) < TB_MIN_TRAVEL) return false;
     int n = b->hist_n < TB_HIST ? b->hist_n : TB_HIST, used = 0;
     tb_sample first = {t, cursor};
@@ -41,6 +58,7 @@ static bool measure(const tb_ball *b, double t, tb_vec cursor, tb_vec *out) {
     tb_vec v = {(cursor.x - first.p.x) / dt, (cursor.y - first.p.y) / dt};
     double s = hypot(v.x, v.y);
     if (!isfinite(s) || s < b->min_launch) return false;
+    *finger = s;
     v.x *= b->gain; v.y *= b->gain; s *= b->gain;
     if (s > TB_MAX_SPEED) { v.x *= TB_MAX_SPEED / s; v.y *= TB_MAX_SPEED / s; }
     *out = v;
@@ -53,11 +71,16 @@ static void lock_end(tb_ball *b) {
 }
 
 static bool launch(tb_ball *b, double t, tb_vec cursor) {
-    if (!measure(b, t, cursor, &b->vel)) return false;
-    b->pos = b->last_post = cursor;
+    if (!measure(b, t, cursor, &b->vel, &b->flick)) return false;
+    double s = hypot(b->vel.x, b->vel.y), k = b->base_rub / b->base_drag;
+    double brake = fmax(1, log1p(s / k) / b->base_drag / TB_LONG_ROLL);
+    b->drag = b->base_drag * brake;
+    b->rub = b->base_rub * brake;
+    b->flung = (tb_vec){b->vel.x / s, b->vel.y / s};
+    b->start = b->pos = b->last_post = cursor;
     b->t0 = b->t_last = t;
     b->sent_n = 0;
-    b->aimed = false;
+    b->aimed = b->stepped = b->caught = false;
     b->rolls++;
     remember_sent(b, cursor);
     b->rolling = true;
@@ -68,6 +91,7 @@ static bool launch(tb_ball *b, double t, tb_vec cursor) {
 bool tb_touch(tb_ball *b, double t, int contacts, tb_vec cursor, bool button, bool allowed) {
     if (!isfinite(t) || !isfinite(cursor.x) || !isfinite(cursor.y)) { tb_stop(b); return false; }
     if (contacts > 0) {
+        b->caught = false;
         tb_stop(b);                                 // a finger on the ball stops it dead
         if (!b->touching) {
             b->touching = true;
@@ -131,15 +155,10 @@ static double reach_of(double span, double pull) {
 
 double tb_reach(const tb_ball *b, double pull) { return b->rolling ? reach_of(b->span, pull) : 0; }
 
-bool tb_foresee(const tb_ball *b, double t, tb_vec cursor, double pull, tb_vec *end, double *reach) {
+bool tb_foresee(const tb_ball *b, double t, tb_vec cursor, tb_ball *lifted) {
     if (!b->touching || b->clicked || b->max_contacts != 1 || !isfinite(t) || !isfinite(cursor.x) || !isfinite(cursor.y)) return false;
-    tb_ball lifted = *b;
-    if (!measure(b, t, cursor, &lifted.vel)) return false;
-    lifted.pos = cursor;
-    lifted.rolling = true;
-    if (!tb_landing(&lifted, end)) return false;
-    *reach = reach_of(dist(cursor, *end), pull);
-    return *reach > 0;
+    *lifted = *b;
+    return launch(lifted, t, cursor);
 }
 
 // Late in a roll some buttons can no longer be reached without a visible jerk.
@@ -151,28 +170,98 @@ static bool can_reach(const tb_ball *b, tb_vec at) {
     return f > 0.55 && f < 2.2 && (b->vel.x * x + b->vel.y * y) / (s * away) > cos(0.6);
 }
 
-bool tb_aim(tb_ball *b, const tb_rect *r, int n, double pull) {
-    double best = tb_reach(b, pull);
-    tb_vec end = b->end;
-    if (best <= 0) return false;
+// The place in a button nearest to p, a little inside its edge. False for nonsense.
+static bool spot_in(tb_rect r, tb_vec p, tb_vec *at) {
+    double w = r.x1 - r.x0, h = r.y1 - r.y0;
+    if (!(w >= 2 && h >= 2) || !isfinite(w) || !isfinite(h)) return false;
+    double mx = fmin(8, w / 3), my = fmin(8, h / 3);
+    *at = (tb_vec){fmin(fmax(p.x, r.x0 + mx), r.x1 - mx), fmin(fmax(p.y, r.y0 + my), r.y1 - my)};
+    return true;
+}
+
+bool tb_aim(tb_ball *b, const tb_button *r, int n, double pull) {
+    double reach = tb_reach(b, pull), best = INFINITY;
+    if (reach <= 0 || b->stepped) return false;
     bool found = false;
     for (int i = 0; i < n; i++) {
-        double w = r[i].x1 - r[i].x0, h = r[i].y1 - r[i].y0;
-        if (!(w >= 2 && h >= 2) || !isfinite(w) || !isfinite(h)) continue;
-        double mx = fmin(8, w / 3), my = fmin(8, h / 3);       // a little inside the edge
-        tb_vec at = {fmin(fmax(end.x, r[i].x0 + mx), r[i].x1 - mx), fmin(fmax(end.y, r[i].y0 + my), r[i].y1 - my)};
-        double d = dist(at, end);
-        if (d <= best && can_reach(b, at)) { best = d; b->target = at; found = true; }
+        tb_vec at;
+        if (!spot_in(r[i].r, b->end, &at)) continue;
+        double d = dist(at, b->end), cost = d * (1 - 0.5 * range(r[i].fav, 0, 1));
+        if (d <= reach && cost < best && can_reach(b, at)) { best = cost; b->target = at; b->goal = r[i].r; found = true; }
     }
     if (found) b->aimed = true;
     return found;
 }
 
-void tb_found_add(tb_found *f, double t, const tb_rect *r, int n) {
+bool tb_small(const tb_ball *b, double ease) {
+    ease = range(ease, 0, 1);
+    return ease > 0 && b->rolling && b->flick > 0 && b->flick < b->min_launch + 900 * ease;
+}
+
+// The speed that makes the ball stop by itself after d points.
+static double speed_for(const tb_ball *b, double d) {
+    double lo = 0, hi = TB_MAX_SPEED;
+    for (int i = 0; i < 40; i++) { double m = (lo + hi) / 2; if (remaining(b, m) < d) lo = m; else hi = m; }
+    return hi;
+}
+
+bool tb_next(tb_ball *b, const tb_button *r, int n) {
+    if (!b->rolling) return false;
+    double best = b->stepped ? b->step_cost - 1 : INFINITY;     // a late answer may know a nearer one
+    bool found = false;
+    for (int i = 0; i < n; i++) {
+        tb_vec at, s = b->start;
+        if (!spot_in(r[i].r, s, &at)) continue;
+        if (s.x >= r[i].r.x0 && s.x < r[i].r.x1 && s.y >= r[i].r.y0 && s.y < r[i].r.y1) continue;    // already on it
+        double x = at.x - s.x, y = at.y - s.y, d = hypot(x, y);
+        double c = (x * b->flung.x + y * b->flung.y) / d;       // how straight ahead it is
+        if (!(d <= TB_AHEAD) || !(c > cos(0.7))) continue;
+        // The ball may have rolled on since: never turn it back.
+        double hx = at.x - b->pos.x, hy = at.y - b->pos.y, left = hypot(hx, hy);
+        if (left < 1 || (hx * b->vel.x + hy * b->vel.y) < 0.17 * left * hypot(b->vel.x, b->vel.y)) continue;
+        double cost = d / (c * c) * (1 - 0.3 * range(r[i].fav, 0, 1));
+        if (cost < best) { best = cost; b->target = at; b->goal = r[i].r; found = true; }
+    }
+    if (!found) return false;
+    double x = b->target.x - b->pos.x, y = b->target.y - b->pos.y, d = hypot(x, y), s = speed_for(b, d);
+    b->vel = (tb_vec){x / d * s, y / d * s};
+    b->aimed = b->stepped = true;
+    b->step_cost = best;
+    lock_end(b);
+    return true;
+}
+
+typedef struct { tb_vec p; double d; } spot;
+static int nearer(const void *a, const void *b) {
+    double x = ((const spot *)a)->d, y = ((const spot *)b)->d;
+    return (x > y) - (x < y);
+}
+
+// Grid places within reach of `from`, nearest first; with a direction, only those ahead.
+static int spots(tb_vec from, double reach, const tb_vec *dir, tb_vec *out) {
+    enum { SIDE = 20 };
+    spot all[(2 * SIDE + 1) * (2 * SIDE + 1)];
+    int n = 0, side = (int)ceil(range(reach, 0, SIDE * TB_GRID) / TB_GRID);
+    tb_vec u = dir ? *dir : (tb_vec){1, 0}, v = {-u.y, u.x};    // the grid lies along the direction
+    for (int i = dir ? 1 : -side; i <= side; i++)
+        for (int j = -side; j <= side; j++) {
+            double d = hypot(i, j) * TB_GRID;
+            if (d > reach || (dir && abs(j) > 1 && i < d / TB_GRID * cos(0.6))) continue;
+            all[n++] = (spot){{from.x + (u.x * i + v.x * j) * TB_GRID, from.y + (u.y * i + v.y * j) * TB_GRID}, d};
+        }
+    qsort(all, (size_t)n, sizeof *all, nearer);
+    if (n > TB_SPOTS_MAX) n = TB_SPOTS_MAX;
+    for (int i = 0; i < n; i++) out[i] = all[i].p;
+    return n;
+}
+int tb_spots_around(tb_vec near, double reach, tb_vec *out) { return spots(near, reach, NULL, out); }
+int tb_spots_ahead(tb_vec from, tb_vec direction, tb_vec *out) { return spots(from, TB_AHEAD, &direction, out); }
+
+void tb_found_add(tb_found *f, double t, const tb_button *r, int n) {
     for (int i = 0; i < n; i++) {
         int at = -1, oldest = 0;
         for (int j = 0; j < f->n; j++) {
-            if (!memcmp(&f->r[j], &r[i], sizeof *r)) at = j;
+            if (!memcmp(&f->r[j].r, &r[i].r, sizeof r->r)) at = j;
             if (f->t[j] < f->t[oldest]) oldest = j;
         }
         if (at < 0) at = f->n < TB_FOUND_MAX ? f->n++ : oldest;
@@ -181,7 +270,7 @@ void tb_found_add(tb_found *f, double t, const tb_rect *r, int n) {
     }
 }
 
-int tb_found_fresh(const tb_found *f, double t, tb_rect *out) {
+int tb_found_fresh(const tb_found *f, double t, tb_button *out) {
     int n = 0;
     for (int i = 0; i < f->n; i++) if (t - f->t[i] <= TB_FOUND_AGE) out[n++] = f->r[i];
     return n;
@@ -223,7 +312,12 @@ bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
 
     // Exact solution of  ds/dt = -drag*s - rub  over this step.
     double s = hypot(b->vel.x, b->vel.y), k = rub / drag;
-    if (!isfinite(s) || s < 1) { tb_stop(b); return false; }
+    if (!isfinite(s) || s < 1) {
+        bool there = b->aimed && dist(b->pos, b->target) < 3;
+        tb_stop(b);
+        b->caught = there;
+        return false;
+    }
     double left = log1p(s / k) / drag, tau = fmin(dt, left), e = exp(-drag * tau);
     double d = (s + k) / drag * (1 - e) - k * tau;
     double s2 = left <= dt ? 0 : (s + k) * e - k;
@@ -231,11 +325,12 @@ bool tb_step(tb_ball *b, double t, tb_vec cursor, bool button, bool allowed,
     tb_vec want = {b->pos.x + dir.x * d, b->pos.y + dir.y * d}, got;
     if (!confine(b->pos, want, screens, n, &got)) { tb_stop(b); return false; }
     bool edge = got.x != want.x || got.y != want.y;
-    if (edge) b->aimed = false;
+    if (edge) { b->aimed = b->stepped = false; b->flick = 0; b->turns++; }
+    bool there = b->aimed && dist(got, b->target) < 3;
     b->pos = got;
-    b->vel = (tb_vec){got.x == want.x ? dir.x * s2 : 0, got.y == want.y ? dir.y * s2 : 0};
-    if (hypot(b->vel.x, b->vel.y) < 5) tb_stop(b);
-    else if (edge) lock_end(b);                     // it slides on in another direction
+    b->vel = (tb_vec){dir.x * s2 * (got.x == want.x ? 1 : -b->bounce), dir.y * s2 * (got.y == want.y ? 1 : -b->bounce)};
+    if (hypot(b->vel.x, b->vel.y) < 5) { tb_stop(b); b->caught = there; }
+    else if (edge) lock_end(b);                     // it goes on in another direction
 
     tb_vec p = {floor(got.x), floor(got.y)};
     if (p.x == b->last_post.x && p.y == b->last_post.y) return false;

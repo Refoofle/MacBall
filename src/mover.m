@@ -39,6 +39,10 @@ static tb_ball ball;
 static tb_found seen;                     // buttons found during this touch
 static unsigned gesture;                  // counts touches
 static double last_seek;
+static unsigned seen_turns;                // edges already dealt with
+static tb_rect shown;                     // the button that glows now; empty when none does
+static uint32_t clicks;                   // left clicks macOS has counted
+static bool learning;
 static tb_rect screens[16];
 static uint32_t screen_count;
 static double last_ping, last_preview;
@@ -61,7 +65,7 @@ static bool button_down(void) {
     return false;
 }
 
-static bool allowed(double t) { return health == 'i' && t - last_ping < PING_FRESH; }
+static bool allowed(double t) { return health == 'i' && set.v[SET_ACTIVE] > 0 && t - last_ping < PING_FRESH; }
 
 static void load_screens(void) {
     CGDirectDisplayID ids[16];
@@ -81,6 +85,7 @@ static void roller_run(bool on) {
 }
 
 static void play(bool heavy) {
+    if (!(set.v[SET_ACTIVE] > 0)) return;
     effects_play((int)set.v[SET_HAPTICS], set.v[SET_VOLUME], set.v[SET_PITCH], heavy);
 }
 
@@ -88,14 +93,28 @@ static void turned(double t, tb_vec at) {
     if (tb_tick(&ball, t, at, set.v[SET_SPACING])) play(false);
 }
 
-static void aim(void) {
-    tb_rect fresh[TB_FOUND_MAX];
-    tb_aim(&ball, fresh, tb_found_fresh(&seen, guard_now(), fresh), set.v[SET_MAGNET]);
+// Tells the menu bar process which button to light up. It draws; this process never does.
+static void show_goal(void) {
+    tb_rect want = {0};
+    if (ball.rolling && ball.aimed && set.v[SET_GLOW] > 0) want = ball.goal;
+    if (!memcmp(&want, &shown, sizeof want)) return;
+    char line[48] = "[g]";
+    if (want.x1 > want.x0)
+        snprintf(line, sizeof line, "[g %ld %ld %ld %ld]", lround(want.x0), lround(want.y0), lround(want.x1), lround(want.y1));
+    if (write(1, line, strlen(line)) > 0) shown = want;
 }
 
-static void seek(tb_vec near, double reach, bool final) {
+static void aim(void) {
+    tb_button fresh[TB_FOUND_MAX];
+    int n = tb_found_fresh(&seen, guard_now(), fresh);
+    if (!tb_small(&ball, set.v[SET_NEXT]) || (!tb_next(&ball, fresh, n) && !ball.stepped))
+        tb_aim(&ball, fresh, n, set.v[SET_MAGNET]);
+    show_goal();
+}
+
+static void seek(const tb_vec *spots, int count, bool final) {
     unsigned asked = gesture;
-    buttons_find(near, reach, final, queue, ^(const tb_rect *found, int n) {
+    buttons_find(spots, count, final, queue, ^(const tb_button *found, int n) {
         if (asked != gesture) return;                       // for an earlier touch
         tb_found_add(&seen, guard_now(), found, n);
         if (ball.rolling) aim();
@@ -105,18 +124,25 @@ static void seek(tb_vec near, double reach, bool final) {
 // While the finger moves: looks where the ball would stop if it lifted now, so the buttons
 // are usually known before the roll starts. Slow pointing foresees no roll and asks nothing.
 static void seek_early(double t, tb_vec at) {
-    tb_vec end; double reach;
-    if (t - last_seek < EARLY_GAP || !tb_foresee(&ball, t, at, set.v[SET_MAGNET], &end, &reach) || reach < EARLY_REACH) return;
+    tb_ball lifted;
+    if (t - last_seek < EARLY_GAP || !allowed(t) || !tb_foresee(&ball, t, at, &lifted)) return;
+    double reach = tb_reach(&lifted, set.v[SET_MAGNET]);
+    bool small = tb_small(&lifted, set.v[SET_NEXT]);
+    if (!small && reach < EARLY_REACH) return;
     last_seek = t;
-    seek(end, reach + EARLY_MARGIN, false);
+    tb_vec spots[TB_SPOTS_MAX];
+    seek(spots, small ? tb_spots_ahead(at, lifted.flung, spots) : tb_spots_around(lifted.end, reach + EARLY_MARGIN, spots), false);
 }
 
-// At lift-off: aims at what is known already, then checks the exact spot once more.
+// At lift-off, and after hitting an edge: aims at what is known already, then checks the exact
+// spot once more.
 static void seek_final(void) {
     double reach = tb_reach(&ball, set.v[SET_MAGNET]);
-    if (reach < 4) return;
+    bool small = tb_small(&ball, set.v[SET_NEXT]);
+    if (!small && reach < 4) return;
     aim();
-    seek(ball.end, reach, true);
+    tb_vec spots[TB_SPOTS_MAX];
+    seek(spots, small ? tb_spots_ahead(ball.start, ball.flung, spots) : tb_spots_around(ball.end, reach, spots), true);
 }
 
 static void roll_step(void) {
@@ -132,7 +158,26 @@ static void roll_step(void) {
         }
         turned(t, to);
     }
-    if (!ball.rolling) roller_run(false);
+    if (ball.turns != seen_turns) {
+        seen_turns = ball.turns;
+        if (set.v[SET_BOUNCE] > 0) play(true);
+        if (ball.rolling) seek_final();
+    }
+    if (!ball.rolling) {
+        roller_run(false);
+        if (ball.caught) effects_play((int)set.v[SET_CATCH], set.v[SET_CATCH] > 0 ? set.v[SET_VOLUME] : 0, fmin(set.v[SET_PITCH] + 0.25, 1), true);
+        ball.caught = false;
+    }
+    show_goal();
+}
+
+// Learned targets: macOS keeps a count of clicks, so noticing one needs no event tap. Where the
+// pointer is at that moment says which button it was.
+static void notice_clicks(tb_vec at) {
+    uint32_t now = CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventLeftMouseDown);
+    bool clicked = now != clicks;
+    clicks = now;
+    if (clicked && learning && allowed(guard_now()) && isfinite(at.x) && isfinite(at.y)) buttons_clicked(at);
 }
 
 static void on_frame(double t, int contacts, bool sane) {
@@ -150,7 +195,8 @@ static void on_frame(double t, int contacts, bool sane) {
         roller_run(true);
         seek_final();
     } else if (contacts) seek_early(t, at);
-    if (contacts && was_rolling) play(true);        // catching the spinning ball
+    if (contacts && was_rolling) { play(true); show_goal(); }   // catching the spinning ball
+    notice_clicks(at);
     if (contacts) turned(t, at);
 }
 
@@ -193,8 +239,13 @@ static void command(const char *line) {
     else if (!strcmp(line, "P")) {                          // let a settings change be heard
         double t = guard_now();
         if (t - last_preview > 0.12) { last_preview = t; play(false); }
-    } else if (settings_decode(line, &set))
+    } else if (!strcmp(line, "F")) buttons_forget();
+    else if (settings_decode(line, &set)) {
         tb_tune(&ball, set.v[SET_SPEED], set.v[SET_ROLL], set.v[SET_SENSITIVITY]);
+        tb_shape(&ball, (int)set.v[SET_BALL], set.v[SET_BOUNCE]);
+        learning = set.v[SET_LEARN] > 0;
+        buttons_learn(learning);
+    }
 }
 
 static void read_commands(void) {
@@ -212,6 +263,7 @@ int mover_main(void) {
     id busy = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
                                                           reason:@"Following the trackpad"];
     tb_init(&ball);
+    clicks = CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGEventLeftMouseDown);
     set = settings_defaults();
     effects_init();
     buttons_init();
@@ -242,6 +294,7 @@ int mover_main(void) {
         char c = ball.rolling ? 'r' : health;
         ssize_t r = write(1, &c, 1);
         (void)r;
+        if (learning) notice_clicks(cursor());              // taps with no finger left on the trackpad
         effects_rest();
     });
     dispatch_resume(heart);

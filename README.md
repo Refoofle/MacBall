@@ -26,12 +26,23 @@ The menu bar circle shows the state: ◉ on, ◌ waiting, ○ off.
 
 Choose **Settings…** from the menu bar circle, or open the app again. Changes apply immediately and are remembered.
 
-- **Ball:** flick speed, roll length and flick sensitivity.
-- **Clicks:** haptic strength, volume, pitch, and how far the ball turns between clicks. Slide strength or volume to zero to switch it off.
+- **Ball:** ball type, flick speed, roll length, flick sensitivity and edge bounce. A bowling ball is heavy and rolls steadily, a ping pong ball starts fast and stops soon, and an ice puck glides far. **Edge bounce** makes the ball bounce off the edge of the screen; when off, it slides along the edge. It always rolls on to a display next to it.
+- **Clicks:** haptic strength, volume, pitch, how far the ball turns between clicks, and **Catch click**, an extra tap when the ball stops on a button. Slide strength or volume to zero to switch it off.
+- **Buttons:** all of these only work in apps that tell macOS where their buttons are.
+  - **Button magnet** (off by default) changes the friction a little so a roll that would stop close to a button or link stops on it instead. A higher setting reaches further, up to 90 points.
+  - **Next button** (off by default) makes a small flick go to the next button in that direction, up to 240 points away. A higher setting counts stronger flicks as small.
+  - **Target glow** lights up the button the ball is heading for.
+  - **Learn favorites** (off by default) makes the magnet slowly favor the buttons you click most, from the third click on. **Forget Learned Buttons** erases what it learned.
 
 Flick speed changes only the roll. While your finger is on the trackpad, the pointer follows the tracking speed in System Settings.
 
-- **Advanced:** off by default. **Button magnet** changes the friction a little so a roll that would stop close to a button or link stops on it instead. A higher setting reaches further, up to 90 points. It only works in apps that tell macOS where their buttons are, and reads their position and type, never their text.
+### Settings for one app
+
+Choose an app under **Settings for**, or **Settings for [app]…** from the menu bar circle. What you change there counts only while that app is in front. Dimmed settings still follow All Apps. Untick **Use Trackball in this app** to leave an app alone, such as a game or a drawing app.
+
+### What it reads
+
+To find buttons, Trackball reads their position and type, never their text. Learn favorites also reads the internal name a developer gave a button. It stores only a scrambled number for each button and a score, on this Mac.
 
 ## Why it cannot hold your mouse
 
@@ -40,7 +51,7 @@ Flick speed changes only the roll. While your finger is on the trackpad, the poi
 - That process also shuts the mover down if it goes silent for 1 second or rolls for 6 seconds non-stop. It stays off until you turn it on.
 - If the shortcut is taken by another app, Trackball refuses to start.
 - If the menu bar process dies or hangs, rolling stops within about a second.
-- Haptics, sound and the button search run separately, so if one of them hangs you lose that feature, not the pointer.
+- Haptics, sound, the glow and the button search run separately, so if one of them hangs you lose that feature, not the pointer.
 - A roll ends on a touch, a click or movement from another mouse, and after 4 seconds at most.
 - It does not start at login, so a restart always gives you a plain trackpad.
 
@@ -60,6 +71,8 @@ Quit it from the menu, then delete `~/Applications/Trackball.app` and its entry 
 - `src/guard.c`: starts, watches and kills the mover.
 - `src/mover.m`: reads the trackpad and moves the pointer.
 - `src/buttons.m`: finds buttons near where a roll will stop, from while the finger still moves.
+- `src/learn.c`: remembers which buttons are clicked often.
+- `src/glow.m`: the light around the target button.
 - `src/effects.m`, `src/click.c`: haptics and sound.
 - `src/settings.c`: ranges and defaults of every setting.
 - `src/main.m`, `src/window.m`: menu bar, shortcut and settings window.

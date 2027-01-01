@@ -21,7 +21,7 @@ for f in src/*.c src/*.m; do
     ARC=""; [ "${f##*.}" = m ] && ARC="-fobjc-arc"
     clang -std=gnu11 -O2 -Wall $ARC -mmacosx-version-min=13.0 -c "$f" -o "$T/$(basename "$f").o"
 done
-clang -mmacosx-version-min=13.0 "$T"/*.o -framework Cocoa -framework Carbon -framework AudioToolbox -o "$C/MacOS/Trackball"
+clang -mmacosx-version-min=13.0 "$T"/*.o -framework Cocoa -framework Carbon -framework AudioToolbox -framework QuartzCore -framework UniformTypeIdentifiers -o "$C/MacOS/Trackball"
 # cat rather than cp: leaves macOS's "downloaded" tag behind.
 cat packaging/Info.plist > "$C/Info.plist"
 cat packaging/Trackball.icns > "$C/Resources/Trackball.icns"
