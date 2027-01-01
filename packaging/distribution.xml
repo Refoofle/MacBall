@@ -7,5 +7,5 @@
     <volume-check><allowed-os-versions><os-version min="13.0"/></allowed-os-versions></volume-check>
     <choices-outline><line choice="app"/></choices-outline>
     <choice id="app" title="Trackball"><pkg-ref id="local.trackball.pkg"/></choice>
-    <pkg-ref id="local.trackball.pkg" version="1.4">app.pkg</pkg-ref>
+    <pkg-ref id="local.trackball.pkg" version="1.5">app.pkg</pkg-ref>
 </installer-gui-script>

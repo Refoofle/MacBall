@@ -32,13 +32,23 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
           Makes the MacBook trackpad behave like a trackball: flick and lift, and the pointer keeps rolling, slows down and stops. Touch the trackpad to stop it.
 
+          New in 1.5, all in Settings. Everything under Fun and Motion is off until you switch it on:
+
+          - **Ball:** four ball types (standard, bowling, ping pong, ice) and edge bounce
+          - **Buttons:** small flicks that go to the next button, a glow on the button the ball is heading for, and a magnet that can learn your favorites
+          - **Clicks:** an extra tap when the ball stops on a button
+          - **Fun:** window cage, spiral landing, black hole corner, rubber band, comet trail, impact effects, surfaces, and a wrecking ball that pushes your windows (the menu can put them back)
+          - **Motion:** gravity, laptop flick, slap to stop and shake to scatter, using the MacBook's motion sensor
+          - Separate settings for each app
+
+          As before:
+
           - Haptic and sound clicks as the ball turns
-          - Settings for speed, roll length, sensitivity, haptics and sound
-          - Optional button magnet (Settings > Advanced, off by default): a roll that would stop close to a button or link stops on it
+          - Optional button magnet (Settings > Buttons, off by default): a roll that would stop close to a button or link stops on it
           - Control Option Command T turns it off from anywhere
           - A separate guard process stops it if it freezes or will not stop rolling
 
-          **Install:** download and open `Trackball.pkg`. It is not signed with a paid Apple developer certificate, so macOS blocks it at first. Go to System Settings > Privacy & Security and choose **Open Anyway**. Then allow Trackball under Accessibility.
+          **Install:** download and open `Trackball.pkg`. It is not signed with a paid Apple developer certificate, so macOS blocks it at first. Go to System Settings > Privacy & Security and choose **Open Anyway**. Then allow Trackball under Accessibility, also when you update.
 
           Needs a MacBook with Apple silicon and macOS 13 or later. Tested on macOS 27 only.
           NOTES

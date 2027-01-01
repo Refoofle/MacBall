@@ -43,7 +43,7 @@ cat packaging/scripts/postinstall > "$T/scripts/postinstall"
 codesign -dvvv "$T/root/Trackball.app" 2>&1 | sed -n 's/^CDHash=//p' > "$T/scripts/cdhash"
 chmod 755 "$T/scripts/preinstall" "$T/scripts/postinstall"
 pkgbuild --quiet --root "$T/root" --component-plist packaging/component.plist --scripts "$T/scripts" \
-    --identifier local.trackball.pkg --version 1.4 --install-location /Applications "$T/app.pkg"
+    --identifier local.trackball.pkg --version 1.5 --install-location /Applications "$T/app.pkg"
 productbuild --quiet --distribution packaging/distribution.xml --package-path "$T" Trackball.pkg
 
 echo "Done. Opening Trackball.pkg."
